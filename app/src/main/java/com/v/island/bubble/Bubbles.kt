@@ -454,15 +454,27 @@ private fun StatusSlotContent(slot: StatusSlot, appearance: Appearance) {
             GlyphIcon(Glyphs.bluetooth, ink, Modifier.size(glyph.dp))
             Canvas(Modifier.matchParentSize()) {
                 val width = PAIRED_BAR_WIDTH.dp.toPx()
-                val tall = size.height * PAIRED_BAR_HEIGHT
                 val left = size.width * PAIRED_GLYPH_MARGIN - PAIRED_BAR_SPACE.dp.toPx() - width
-                val top = (size.height - tall) / 2f
+                /* The bar was 90% of the box centred on it while the rune's ink runs 1 to 23 of its 24, and its ends were not snapped as the rune's origin is; it spans the rune's own ink, whole pixels at both ends. */
+                val glyphScale = minOf(size.width, size.height) / Glyphs.bluetooth.height
+                val glyphTop = kotlin.math.round((size.height - Glyphs.bluetooth.height * glyphScale) / 2f)
+                val top = kotlin.math.round(glyphTop + PAIRED_INK_TOP * glyphScale)
+                val bottom = kotlin.math.round(glyphTop + PAIRED_INK_BOTTOM * glyphScale)
+                val tall = bottom - top
                 val gap = PAIRED_BAR_GAP.dp.toPx()
+                val corner = CornerRadius(width / 2f)
+                val empty = Palette.textBright.copy(alpha = PAIRED_EMPTY_ALPHA)
+                /* The gap was kept even when one pill was too small to draw, so a full or flat device's lone pill stood the gap off centre beside the rune; a lone pill takes the whole bar. */
                 val room = tall - gap
                 val full = room * share
-                val corner = CornerRadius(width / 2f)
-                if (room - full > 0.5f) drawRoundRect(Palette.textBright.copy(alpha = PAIRED_EMPTY_ALPHA), Offset(left, top), Size(width, room - full), corner)
-                if (full > 0.5f) drawRoundRect(colour, Offset(left, top + tall - full), Size(width, full), corner)
+                when {
+                    full <= 0.5f -> drawRoundRect(empty, Offset(left, top), Size(width, tall), corner)
+                    room - full <= 0.5f -> drawRoundRect(colour, Offset(left, top), Size(width, tall), corner)
+                    else -> {
+                        drawRoundRect(empty, Offset(left, top), Size(width, room - full), corner)
+                        drawRoundRect(colour, Offset(left, bottom - full), Size(width, full), corner)
+                    }
+                }
             }
         }
         is StatusSlot.Battery -> {
@@ -957,7 +969,9 @@ private fun Modifier.pressableClear(bubble: MainBubble) = pressable(pressedScale
 val TRASH = Glyph(0f, 0f, 24f, 24f, listOf(GlyphLayer("M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v5.5M14 11v5.5", LayerKind.Stroke, 1.6f)))
 
 private const val PAIRED_BAR_WIDTH = 1.8f
-private const val PAIRED_BAR_HEIGHT = 0.9f
+/* The rune's ink in its 24-unit box: the stroke runs 2 to 22 with round caps of half its 2 width. */
+private const val PAIRED_INK_TOP = 1f
+private const val PAIRED_INK_BOTTOM = 23f
 private const val PAIRED_BAR_GAP = 1.5f
 private const val PAIRED_BAR_SPACE = 1f
 /* The bar stood beside the glyph's box and pushed the rune right of where a bare Bluetooth mark stands; it is drawn inside the empty quarter the rune leaves on its left. */

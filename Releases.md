@@ -2,6 +2,11 @@
 
 What changed in each feature version. Planned work is in `.claude/docs/roadmap.md`. Patch versions (x.x.1, x.x.2 …) are fixes and small adjustments; they are folded into the feature version they belong to. `RELEASE_NOTES.md` holds only the text of the latest release.
 
+## 0.53: Typed follow-up alerts, centred Bluetooth charge (0.53.0)
+
+- A further message from the same sender grows the Alert down by up to three rows, ellipsis-cut, then types in row by row; messages arriving mid-typing queue and follow on their own timeline.
+- The paired device's charge bar is centred on the Bluetooth glyph at every level.
+
 ## 0.52: Unlock haptics, steadier system notice pill (0.52.0–0.52.3)
 
 - The unlock swipe and the sensor hold hum up to the unlock; the sensor hold ends in a soft thud, the swipe in its click.

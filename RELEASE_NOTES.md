@@ -1,3 +1,8 @@
+# 0.53.0
+
+- Alert: a further message from the same sender grows the card down to hold it (up to three rows, ending in an ellipsis when cut) and is then typed in row by row; one arriving while a line is still typing waits and is typed in after it.
+- Status pill: the paired Bluetooth device's charge bar is centred on the Bluetooth glyph, also when the device is full or flat.
+
 # 0.52.3
 
 - Lock screen: quick taps on the fingerprint sensor before holding it to unlock no longer leave the clock half gone and frozen; a lock screen that comes back mid-leave plays its clock entrance from the start.

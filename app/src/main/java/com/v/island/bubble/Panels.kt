@@ -156,13 +156,11 @@ fun AlertFace(bubble: MainBubble, appearance: Appearance) {
                 contentAlignment = Alignment.BottomStart,
             ) {
                 Column(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true)) {
-                    bubble.alertLines.forEach { line ->
-                        BasicText(
-                            markUp(line, shown.accent),
-                            style = type(0.78f, Palette.textPrimary, appearance.contentFont, appearance.contentScale, lineHeight = 1.4f),
-                            maxLines = if (isCentred) Int.MAX_VALUE else 3,
-                            overflow = TextOverflow.Clip,
-                        )
+                    val style = type(0.78f, Palette.textPrimary, appearance.contentFont, appearance.contentScale, lineHeight = 1.4f)
+                    bubble.alertLines.forEachIndexed { index, line ->
+                        androidx.compose.runtime.key(index, line) {
+                            AlertLine(line, shown.accent, style, isCapped = !isCentred, round = if (index == bubble.typingLine) bubble.typingRound else null, onTyped = bubble::onAlertLineTyped)
+                        }
                     }
                 }
             }
@@ -180,7 +178,51 @@ fun AlertFace(bubble: MainBubble, appearance: Appearance) {
     }
 }
 
+/* One message in the Alert card. The standing card holds each to three rows, the last ending in an ellipsis where it is cut; the cut is made on the text itself rather than by the layout so the typed line and the line it settles into are the same characters. A line with a round is typed in: its full height is laid out at once, so the card grows down to it first, and its characters follow once the growth has landed. */
+@Composable
+private fun AlertLine(line: String, accent: Color, style: androidx.compose.ui.text.TextStyle, isCapped: Boolean, round: Int?, onTyped: (Int) -> Unit) {
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val text = remember(line, width, style, isCapped) { if (isCapped) cappedLine(measurer, line, style, width) else line }
+        if (round == null) {
+            BasicText(markUp(text, accent), style = style)
+            return@BoxWithConstraints
+        }
+        var shown by remember(round) { mutableIntStateOf(0) }
+        var isTyping by remember(round) { mutableStateOf(false) }
+        LaunchedEffect(round) {
+            delay(LONG_GROW.toLong())
+            isTyping = true
+            val step = minOf(ALERT_TYPE_STEP, ALERT_TYPE_CEILING / maxOf(text.length, 1))
+            val start = System.nanoTime()
+            while (shown < text.length) {
+                delay(16)
+                shown = ((System.nanoTime() - start) / 1_000_000f / step).toInt().coerceIn(0, text.length)
+            }
+            isTyping = false
+            onTyped(round)
+        }
+        TypedRun(text, shown, isTyping, style)
+    }
+}
+
+private fun cappedLine(measurer: androidx.compose.ui.text.TextMeasurer, line: String, style: androidx.compose.ui.text.TextStyle, width: Int): String {
+    val limits = Constraints(maxWidth = width.coerceAtLeast(1))
+    fun rows(text: String) = measurer.measure(text, style, constraints = limits).lineCount
+    if (rows(line) <= ALERT_ROWS) return line
+    val layout = measurer.measure(line, style, maxLines = ALERT_ROWS, constraints = limits)
+    var cut = layout.getLineEnd(ALERT_ROWS - 1, visibleEnd = true)
+    while (cut > 0 && rows(line.substring(0, cut).trimEnd() + ELLIPSIS) > ALERT_ROWS) cut--
+    return line.substring(0, cut).trimEnd() + ELLIPSIS
+}
+
 private const val ALERT_HEAD_ROOM = 60f
+private const val ALERT_ROWS = 3
+private const val ELLIPSIS = "…"
+// The dark alert's pace: a character every 9ms, a whole line in at most 520ms.
+private const val ALERT_TYPE_STEP = 9f
+private const val ALERT_TYPE_CEILING = 520f
 
 @Composable
 fun AlertCard(bubble: MainBubble) {

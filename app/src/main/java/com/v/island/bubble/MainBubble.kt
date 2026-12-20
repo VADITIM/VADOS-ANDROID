@@ -80,6 +80,12 @@ class MainBubble {
         private set
     var alertLines by mutableStateOf<List<String>>(emptyList())
         private set
+    /* The line of alertLines being typed in, and a key that changes with every line typed, so the face starts each one afresh; -1 while nothing is typing. */
+    var typingLine by mutableIntStateOf(-1)
+        private set
+    var typingRound by mutableIntStateOf(0)
+        private set
+    private val heldLines = ArrayDeque<String>()
     var modOrder by mutableStateOf(listOf(Mod.Timer, Mod.Media, Mod.Call, Mod.Trip))
         private set
     var swap by mutableFloatStateOf(0f)
@@ -902,6 +908,8 @@ class MainBubble {
         }
         mode = Mode.Idle
         notice = null
+        heldLines.clear()
+        typingLine = -1
         if ((Island.torch?.step ?: 0) == 0) {
             isTorchFolded = false
             isTorchDocked = false
@@ -962,7 +970,22 @@ class MainBubble {
         val isAppending = mode == Mode.Alert && !hasImage && size != Size.Image && shown != null &&
             (shown.key == next.key || (next.title.isNotEmpty() && shown.title == next.title && shown.packageName == next.packageName))
         val lines = next.messages.map { it.text }.filter { it.isNotEmpty() }.ifEmpty { listOf(next.text) }
-        alertLines = if (isAppending) (alertLines + lines.takeLast(1)).distinct().takeLast(ALERT_LINES) else lines.takeLast(1)
+        if (!isAppending) {
+            heldLines.clear()
+            typingLine = -1
+        }
+        /* A second message from the same sender appeared in the card at once; the card grows down to hold it, up to three rows, and it is typed in row by row. One arriving while a line is still typing waits and is typed in after it, on a timeline of its own. */
+        alertLines = when {
+            !isAppending -> lines.takeLast(1)
+            isDark -> (alertLines + lines.takeLast(1)).distinct().takeLast(ALERT_LINES)
+            else -> {
+                val fresh = lines.takeLast(1).filter { it !in alertLines && it !in heldLines }
+                if (typingLine >= 0) {
+                    heldLines.addAll(fresh)
+                    alertLines
+                } else typeIn(fresh.firstOrNull())
+            }
+        }
         val wasCentred = mode == Mode.Alert && size == Size.AlertCentre
         mode = Mode.Alert
         notice = next
@@ -977,10 +1000,37 @@ class MainBubble {
         }
         Haptics.play(Haptic.Release)
         if (size == Size.AlertCentre && !isDark) return
+        // The card stands for as long as it is typing; its dwell starts once the last held line is in.
+        if (typingLine >= 0 && !isDark) return
+        dwell()
+    }
+
+    private fun dwell() {
+        dwellJob?.cancel()
         dwellJob = Island.scope.launch {
             delay(appearance.dwellMilliseconds)
             toClosed()
         }
+    }
+
+    private fun typeIn(line: String?): List<String> {
+        if (line == null) return alertLines
+        val next = (alertLines + line).takeLast(ALERT_LINES)
+        typingLine = next.lastIndex
+        typingRound++
+        return next
+    }
+
+    /* Called by the face when the line of `round` has been typed in to its end. */
+    fun onAlertLineTyped(round: Int) {
+        if (round != typingRound || typingLine < 0) return
+        val held = heldLines.removeFirstOrNull()
+        if (held != null) {
+            alertLines = typeIn(held)
+            return
+        }
+        typingLine = -1
+        if (mode == Mode.Alert && size != Size.AlertCentre && !Island.isScreenDark) dwell()
     }
 
     fun onNoticeGone(key: String) {
