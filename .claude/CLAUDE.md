@@ -43,7 +43,9 @@ Everything agent-facing is in `.claude/docs/`; `docs/map.md` says where things a
 
 **A local install that fails** — a signature or certificate mismatch (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`, a debug keystore that differs from the installed build's) or anything else the install refuses — is fixed by uninstalling and reinstalling: `adb uninstall com.v.island`, then `adb install` again, and `grant.ps1` afterwards, because an uninstall drops the accessibility and notification-listener grants.
 
-The JDK and the SDK exist only on the machine the phone is flashed from. A checkout on any other machine can read and edit but cannot build or install, and must say so rather than reporting a phase done.
+On the `sila` PC the JDK is `/c/Program Files/Microsoft/jdk-21.0.13.103-hotspot` and the SDK `$LOCALAPPDATA/Android/Sdk` (adb in its `platform-tools`); there is no `local.properties`, so `ANDROID_HOME` is exported alongside `JAVA_HOME`.
+
+The JDK and the SDK exist only on the machines the phone is flashed from. A checkout on any other machine can read and edit but cannot build or install, and must say so rather than reporting a phase done.
 
 ## Where the work is tracked
 
