@@ -19,42 +19,31 @@ class ShellService() : IShellService.Stub() {
 
     @Volatile private var voice = 0f
     @Volatile private var isListening = false
+    @Volatile private var lastAskedNanos = 0L
+    @Volatile private var record: android.media.AudioRecord? = null
     private var listener: Thread? = null
 
     /* An app's own AudioRecord is handed silence while a call holds the microphone; shell holds CAPTURE_AUDIO_OUTPUT, which is what lets a capture run beside the call's, so the call bubble's voice level is read here. */
     @Synchronized
     override fun listenToVoice(isOn: Boolean) {
         isListening = isOn
-        if (!isOn || listener?.isAlive == true) return
+        if (!isOn) {
+            runCatching { record?.stop() }
+            return
+        }
+        lastAskedNanos = System.nanoTime()
+        if (listener?.isAlive == true) return
         listener = Thread(::captureVoice, "voice").also { it.start() }
     }
 
-    override fun voiceLevel(): Float = voice
+    // The microphone stayed held whenever the app died or stopped asking without saying off, since this process outlives it and a blocked read never rechecked the flag; the capture now ends once nobody has polled for a while and resumes on the next poll.
+    override fun voiceLevel(): Float {
+        lastAskedNanos = System.nanoTime()
+        if (isListening && listener?.isAlive != true) listenToVoice(true)
+        return voice
+    }
 
     private fun captureVoice() {
-        for (source in intArrayOf(2, 3, 4, 7, 6, 9, 5, 1, 10)) {
-            val probe = runCatching {
-                android.media.AudioRecord.Builder().setContext(shellContext()).setAudioSource(source)
-                    .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(VOICE_RATE).setChannelMask(android.media.AudioFormat.CHANNEL_IN_MONO).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(VOICE_WINDOW * 8).build()
-            }.onFailure { Log.i(TAG, "voiceprobe source=$source fails ${it.reason()}") }.getOrNull() ?: continue
-            val buffer = ShortArray(VOICE_WINDOW)
-            var loudest = -120.0
-            runCatching {
-                probe.startRecording()
-                repeat(60) {
-                    val read = probe.read(buffer, 0, buffer.size)
-                    if (read > 0) {
-                        var sum = 0.0
-                        for (index in 0 until read) sum += buffer[index].toDouble() * buffer[index]
-                        loudest = maxOf(loudest, 10.0 * kotlin.math.log10(sum / read / (32768.0 * 32768.0) + 1e-12))
-                    }
-                }
-                probe.stop()
-            }.onFailure { Log.i(TAG, "voiceprobe source=$source read fails ${it.reason()}") }
-            probe.release()
-            Log.i(TAG, "voiceprobe source=$source loudest=$loudest")
-        }
         val record = runCatching {
             android.media.AudioRecord.Builder()
                 .setContext(shellContext())
@@ -72,24 +61,23 @@ class ShellService() : IShellService.Stub() {
             Log.w(TAG, "voice capture: ${it.reason()}")
             return
         }
+        this.record = record
         val samples = ShortArray(VOICE_WINDOW)
-        var lastLog = 0L
-        Log.i(TAG, "voiceprobe start state=${record.state}")
         try {
-            record.startRecording()
-            while (isListening) {
+            if (isListening) record.startRecording()
+            while (isListening && System.nanoTime() - lastAskedNanos < VOICE_IDLE_NANOS) {
                 val read = record.read(samples, 0, samples.size)
                 if (read <= 0) break
                 var sum = 0.0
                 for (index in 0 until read) sum += samples[index].toDouble() * samples[index]
                 val decibels = 10.0 * kotlin.math.log10(sum / read / (32768.0 * 32768.0) + 1e-12)
-                if (System.nanoTime() / 500_000_000L != lastLog) { lastLog = System.nanoTime() / 500_000_000L; Log.i(TAG, "voiceprobe read=$read db=$decibels") }
                 voice = ((decibels - VOICE_FLOOR) / (VOICE_CEILING - VOICE_FLOOR)).toFloat().coerceIn(0f, 1f)
             }
         } catch (error: Throwable) {
             Log.w(TAG, "voice capture: ${error.reason()}")
         } finally {
             voice = 0f
+            this.record = null
             runCatching { record.stop() }
             record.release()
         }
@@ -303,5 +291,6 @@ class ShellService() : IShellService.Stub() {
         const val VOICE_WINDOW = 512
         const val VOICE_FLOOR = -52.0
         const val VOICE_CEILING = -14.0
+        const val VOICE_IDLE_NANOS = 2_000_000_000L
     }
 }
