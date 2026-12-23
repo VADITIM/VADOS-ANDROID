@@ -155,6 +155,17 @@ object Preferences {
     const val ICON_SIZE_GENERATION = "iconSizeGeneration"
     const val ICON_SIZE_BATTERY = "iconSizeBattery"
 
+    // Tenths of a dp to the right of each icon; the paired gap is between the Bluetooth rune and its charge bar.
+    const val ICON_GAP_USB = "iconGapUsb"
+    const val ICON_GAP_HOTSPOT = "iconGapHotspot"
+    const val ICON_GAP_BLUETOOTH = "iconGapBluetooth"
+    const val ICON_GAP_PAIRED = "iconGapPaired"
+    const val ICON_GAP_ZEN = "iconGapZen"
+    const val ICON_GAP_WIFI = "iconGapWifi"
+    const val ICON_GAP_ETHERNET = "iconGapEthernet"
+    const val ICON_GAP_MOBILE = "iconGapMobile"
+    const val ICON_GAP_GENERATION = "iconGapGeneration"
+
     // Mirrors GROUPS in tools/dashboard-layout/index.html: each Dashboard group's shift in dp, set live over adb.
     const val SHIFT_BATTERY_X = "shiftBatteryX"
     const val SHIFT_BATTERY_Y = "shiftBatteryY"
@@ -289,6 +300,16 @@ object Preferences {
         ICON_SIZE_MOBILE to 110,
         ICON_SIZE_GENERATION to 110,
         ICON_SIZE_BATTERY to 95,
+
+        ICON_GAP_USB to 10,
+        ICON_GAP_HOTSPOT to 10,
+        ICON_GAP_BLUETOOTH to 18,
+        ICON_GAP_PAIRED to 10,
+        ICON_GAP_ZEN to 10,
+        ICON_GAP_WIFI to 48,
+        ICON_GAP_ETHERNET to 48,
+        ICON_GAP_MOBILE to 30,
+        ICON_GAP_GENERATION to 48,
 
         SHIFT_BATTERY_X to 6,
         SHIFT_BATTERY_Y to 21,

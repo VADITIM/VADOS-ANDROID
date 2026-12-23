@@ -77,16 +77,16 @@ private val clearRed = Color(0xFFFF6B6B)
 private const val CLIP_COLUMNS = 3
 
 @Composable
-fun Toolbar(state: KeyboardState, onSuggestion: (String) -> Unit, onForget: (String) -> Unit) {
+fun Toolbar(state: KeyboardState, clipboardShown: () -> Float, onSuggestion: (String) -> Unit, onForget: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().height(TOOLBAR_HEIGHT.dp), verticalAlignment = Alignment.CenterVertically) {
-        ToolButton(state) {
+        ToolButton(state, clipboardShown) {
             if (!state.isClipboardOpen) state.clipboardReach = CLIPBOARD_REACH
             state.isClipboardOpen = !state.isClipboardOpen
         }
-        Row(Modifier.weight(1f).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).fillMaxHeight().graphicsLayer { alpha = 1f - clipboardShown() }, verticalAlignment = Alignment.CenterVertically) {
             val kept = state.keptWord
             val words = if (kept != null) state.suggestions + kept else state.suggestions
-            if (!state.isClipboardOpen) words.forEachIndexed { index, word ->
+            if (clipboardShown() < 1f) words.forEachIndexed { index, word ->
                 val isKept = kept != null && index == words.lastIndex
                 val isForgetting = !isKept && word == state.forgetting
                 if (index > 0) Box(Modifier.width(DIVIDER_WIDTH.dp).height(DIVIDER_HEIGHT.dp).background(dividerColour))
@@ -98,11 +98,12 @@ fun Toolbar(state: KeyboardState, onSuggestion: (String) -> Unit, onForget: (Str
                         .pointerInput(word, isKept, isForgetting) {
                             detectTapGestures(
                                 onLongPress = {
-                                    if (isKept) return@detectTapGestures
+                                    if (isKept || state.isClipboardOpen) return@detectTapGestures
                                     state.playFeel(FeelFor.FunctionKeys)
                                     state.forgetting = word
                                 },
                                 onTap = {
+                                    if (state.isClipboardOpen) return@detectTapGestures
                                     state.playFeel(FeelFor.Keys)
                                     if (isForgetting) onForget(word) else onSuggestion(word)
                                 },
@@ -161,7 +162,7 @@ private fun ScalingWord(word: String, modifier: Modifier, style: TextStyle) {
 }
 
 @Composable
-private fun ToolButton(state: KeyboardState, onTap: () -> Unit) {
+private fun ToolButton(state: KeyboardState, clipboardShown: () -> Float, onTap: () -> Unit) {
     Box(
         Modifier
             .size(TOOLBAR_HEIGHT.dp)
@@ -175,7 +176,8 @@ private fun ToolButton(state: KeyboardState, onTap: () -> Unit) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        if (state.isClipboardOpen) KeysMark(state.look.clipboard) else ClipboardMark(state.look.clipboard)
+        Box(Modifier.graphicsLayer { alpha = 1f - clipboardShown() }) { ClipboardMark(state.look.clipboard) }
+        Box(Modifier.graphicsLayer { alpha = clipboardShown() }) { KeysMark(state.look.clipboard) }
     }
 }
 

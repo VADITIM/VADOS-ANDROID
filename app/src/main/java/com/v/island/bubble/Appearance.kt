@@ -65,6 +65,8 @@ data class Appearance(
     val connectorsScale: Float = 1f,
     val hasDividers: Boolean = false,
     val statusIconScales: Map<StatusIcon, Float> = emptyMap(),
+    val statusIconGaps: Map<StatusIcon, Float> = emptyMap(),
+    val pairedGap: Float = 1f,
     val dashboardShifts: Map<DashboardGroup, Offset> = emptyMap(),
     val togglesCallY: Float = -87f,
     val togglesCallOpenY: Float = -87f,
@@ -77,6 +79,8 @@ data class Appearance(
     fun idleType(mod: Mod): ModType = idleTypes[mod] ?: ModType(mainFont, mainScale)
 
     fun expandedType(mod: Mod): ModType = expandedTypes[mod] ?: ModType(mainFont, mainScale)
+
+    fun iconGap(icon: StatusIcon): Float = statusIconGaps[icon] ?: 0f
 
     fun iconScale(icon: StatusIcon): Float = statusIconScales[icon] ?: 1f
 
@@ -141,6 +145,8 @@ data class Appearance(
                 connectorsScale = scale(Preferences.FONT_SIZE_CONNECTORS),
                 hasDividers = value(Preferences.QUICK_DIVIDERS) != 0,
                 statusIconScales = StatusIcon.entries.associateWith { scale(it.sizeKey) },
+                statusIconGaps = StatusIcon.entries.mapNotNull { icon -> icon.gapKey?.let { icon to value(it) / 10f } }.toMap(),
+                pairedGap = value(Preferences.ICON_GAP_PAIRED) / 10f,
                 idleTypes = Preferences.IDLE_MOD_FONTS.mapKeys { Mod.valueOf(it.key) }.mapValues { (_, keys) -> modType(keys.first, keys.second) },
                 expandedTypes = Preferences.EXPANDED_MOD_FONTS.mapKeys { Mod.valueOf(it.key) }.mapValues { (_, keys) -> modType(keys.first, keys.second) },
                 dashboardShifts = DashboardGroup.entries.associateWith { Offset(value(it.xKey).toFloat(), value(it.yKey).toFloat()) },

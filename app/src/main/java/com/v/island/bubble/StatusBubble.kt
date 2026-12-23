@@ -23,15 +23,15 @@ import kotlin.math.hypot
 import kotlin.math.max
 
 // Mirrors the Status Icons fields in settings/Fields.kt: each icon is sized by its own preference.
-enum class StatusIcon(val sizeKey: String) {
-    Usb(Preferences.ICON_SIZE_USB),
-    Hotspot(Preferences.ICON_SIZE_HOTSPOT),
-    Bluetooth(Preferences.ICON_SIZE_BLUETOOTH),
-    Zen(Preferences.ICON_SIZE_ZEN),
-    Wifi(Preferences.ICON_SIZE_WIFI),
-    Ethernet(Preferences.ICON_SIZE_ETHERNET),
-    Mobile(Preferences.ICON_SIZE_MOBILE),
-    Generation(Preferences.ICON_SIZE_GENERATION),
+enum class StatusIcon(val sizeKey: String, val gapKey: String? = null) {
+    Usb(Preferences.ICON_SIZE_USB, Preferences.ICON_GAP_USB),
+    Hotspot(Preferences.ICON_SIZE_HOTSPOT, Preferences.ICON_GAP_HOTSPOT),
+    Bluetooth(Preferences.ICON_SIZE_BLUETOOTH, Preferences.ICON_GAP_BLUETOOTH),
+    Zen(Preferences.ICON_SIZE_ZEN, Preferences.ICON_GAP_ZEN),
+    Wifi(Preferences.ICON_SIZE_WIFI, Preferences.ICON_GAP_WIFI),
+    Ethernet(Preferences.ICON_SIZE_ETHERNET, Preferences.ICON_GAP_ETHERNET),
+    Mobile(Preferences.ICON_SIZE_MOBILE, Preferences.ICON_GAP_MOBILE),
+    Generation(Preferences.ICON_SIZE_GENERATION, Preferences.ICON_GAP_GENERATION),
     Battery(Preferences.ICON_SIZE_BATTERY),
 }
 
@@ -143,12 +143,14 @@ class StatusBubble {
 
     fun subject(): String = modus() ?: Island.connectivity?.link ?: "none"
 
+    fun restingWidth(): Float = maxOf(contentWidth + 9.6f, Island.appearance.sideWidth)
+
     fun target(): Frame {
         val appearance = Island.appearance
         if (Island.dashboard.isOpen) {
             return Frame(CORNER_WIDE, Dashboard.CORNER_TALL, Dashboard.CORNER_RADIUS, Dashboard.CORNER_INSET, Island.screenWidth - Dashboard.CORNER_INSET - CORNER_WIDE)
         }
-        val width = maxOf(contentWidth + 9.6f, appearance.sideWidth)
+        val width = restingWidth()
         return Frame(width, appearance.sideHeight, appearance.sideHeight / 2f, appearance.sideTop, Island.screenWidth - STATUS_RIGHT - width)
     }
 
@@ -222,6 +224,7 @@ class StatusBubble {
 
     companion object {
         const val STATUS_RIGHT = 14f
+        val SLOT_ORDER = listOf("bluetooth", "usb", "hotspot", "zen", "link", "generation", "battery")
         /* Mirrors STATUS_CORNER_WIDE in the retired js/status.js: the actions face has no width of its own to be measured. */
         const val CORNER_WIDE = 82f
         const val STATUS_PULL = 34f

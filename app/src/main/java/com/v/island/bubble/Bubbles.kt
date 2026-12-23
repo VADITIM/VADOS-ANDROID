@@ -107,12 +107,15 @@ private fun FloatingBubble(
     onMove: (Float, Float) -> Unit,
     onUp: (Boolean) -> Unit,
     isBare: Boolean = false,
+    isRightHeld: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val isEaten = Island.isMainOpen
     val width = animateFloatAsState(target.width, tween(Durations.GROW, easing = Curves.bubble), label = "width")
     val height = animateFloatAsState(target.height, tween(Durations.GROW, easing = Curves.bubble), label = "height")
-    val left = animateFloatAsState(target.shift, tween(Durations.GROW, easing = Curves.split), label = "left")
+    val edge = animateFloatAsState(if (isRightHeld) target.shift + target.width else target.shift, tween(Durations.GROW, easing = Curves.split), label = "edge")
+    /* The left edge and the width moved on different curves, so the status pill's right end wavered whenever a mark widened it and carried every mark with it; a pill standing at the right is placed by its right edge. */
+    fun left(): Float = if (isRightHeld) edge.value - width.value else edge.value
     val top = animateFloatAsState(target.top, tween(Durations.GROW, easing = Curves.bubble), label = "top")
     val radius = animateFloatAsState(target.radius, tween(Durations.GROW, easing = FastOutSlowInEasing), label = "radius")
     val grown = animateFloatAsState(scale, tween(320, easing = Curves.split), label = "scale")
@@ -122,7 +125,7 @@ private fun FloatingBubble(
         val offset = drag()
         val wide = width.value * grown.value
         val tall = height.value * grown.value
-        val x = left.value + (width.value - wide) / 2f + offset.x
+        val x = left() + (width.value - wide) / 2f + offset.x
         val y = top.value + (height.value - tall) / 2f + offset.y
         BlobShape(Rect(x * density, y * density, (x + wide) * density, (y + tall) * density), radius.value * grown.value * density, border)
     }
@@ -147,7 +150,7 @@ private fun FloatingBubble(
                         Constraints.fixed((width.value * density).roundToInt().coerceAtLeast(1), (height.value * density).roundToInt().coerceAtLeast(1)),
                     )
                     layout(placeable.width, placeable.height) {
-                        placeable.place(((left.value - padLeft) * density).roundToInt(), (top.value * density).roundToInt())
+                        placeable.place(((left() - padLeft) * density).roundToInt(), (top.value * density).roundToInt())
                     }
                 }
                 .graphicsLayer {
@@ -189,8 +192,6 @@ private suspend fun PointerInputScope.followTouch(
 
 private const val GRACE = 10f
 private const val TAP_SLOP = 12f
-private const val BLUETOOTH_BATTERY_ROOM = 0.75f
-private const val GENERATION_GAP = 3f
 // Mirrors MOBILE_BARS in Glyphs.kt: the bars stand from 4 to 20 of the glyph's 24.
 private const val GENERATION_INK = 16f / 24f
 
@@ -395,31 +396,37 @@ fun StatusView(status: StatusBubble) {
         if (status.isPressing) 1.03f else 1f, { status.drag },
         status::onDown, status::onMove, status::onUp,
         isBare = isBarePill(),
+        isRightHeld = true,
     ) {
         // The readings cross-faded into the actions as one face; they turn out one by one, as they did under the bar Alert, and the settings and power glyphs pop in over them.
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        /* The marks stood centred in a pill whose width grows a moment after its content does, so Bluetooth arriving pushed them all right and they jumped back as the pill caught up; they stand off the pill's fixed right end, and a mark arriving or leaving opens or closes its own room. */
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
             Row(
-                Modifier.wrapContentWidth(unbounded = true).onSizeChanged { if (!isCornered) status.contentWidth = it.width / Island.density },
+                Modifier.padding(end = ((status.restingWidth() - status.contentWidth) / 2f).coerceAtLeast(0f).dp).wrapContentWidth(Alignment.End, unbounded = true).onSizeChanged { if (!isCornered) status.contentWidth = it.width / Island.density },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val slots = status.slots()
-                slots.forEachIndexed { index, slot ->
-                    key(slot.name) {
-                        /* Bluetooth and the battery sat as tight against their neighbours as the other marks and read as crowded; each keeps a little more room. */
-                        val gap = when {
-                            index == 0 -> 0f
-                            slot is StatusSlot.Battery -> 4f + BLUETOOTH_BATTERY_ROOM
-                            slot.name == "generation" -> GENERATION_GAP
-                            slots[index - 1].icon == StatusIcon.Bluetooth -> 1f + BLUETOOTH_BATTERY_ROOM
-                            else -> 1f
-                        }
-                        Box(Modifier.padding(start = gap.dp).poppedOnWake(index)) {
-                            StatusSlotView(slot, appearance, Island.isMainOpen || isCornered, index * 2)
+                StatusBubble.SLOT_ORDER.forEachIndexed { order, name ->
+                    key(name) {
+                        val slot = slots.firstOrNull { it.name == name }
+                        var shown by remember { mutableStateOf(slot) }
+                        if (slot != null && slot != shown) shown = slot
+                        androidx.compose.animation.AnimatedVisibility(
+                            slot != null,
+                            enter = androidx.compose.animation.expandHorizontally(tween(SLOT_ROOM, easing = Curves.grow), expandFrom = Alignment.End, clip = false) + androidx.compose.animation.fadeIn(tween(SLOT_ROOM)) + androidx.compose.animation.scaleIn(tween(SLOT_ROOM, easing = Curves.grow), 0.4f),
+                            exit = androidx.compose.animation.shrinkHorizontally(tween(SLOT_ROOM, easing = Curves.grow), shrinkTowards = Alignment.End, clip = false) + androidx.compose.animation.fadeOut(tween(SLOT_ROOM / 2)) + androidx.compose.animation.scaleOut(tween(SLOT_ROOM, easing = Curves.grow), 0.4f),
+                        ) {
+                            val standing = shown ?: return@AnimatedVisibility
+                            val index = slots.indexOfFirst { it.name == name }.takeIf { it >= 0 } ?: order
+                            val gap = if (index == slots.lastIndex) 0f else appearance.iconGap(standing.icon)
+                            Box(Modifier.padding(end = gap.dp).poppedOnWake(index)) {
+                                StatusSlotView(standing, appearance, Island.isMainOpen || isCornered, index * 2)
+                            }
                         }
                     }
                 }
             }
-            if (isCornered) StatusActions(Island.dashboard)
+            if (isCornered) Box(Modifier.align(Alignment.Center)) { StatusActions(Island.dashboard) }
         }
     }
 }
@@ -448,13 +455,13 @@ private fun StatusSlotContent(slot: StatusSlot, appearance: Appearance) {
     when (slot) {
         is StatusSlot.Mark -> SweptGlyph(slot.glyph, slot.tint, Modifier.size(glyph.dp), slot.ghost, slot.isDownward)
         is StatusSlot.Reading -> BasicText(slot.text, style = type(0.56f, ink, appearance.statusFont, appearance.statusScale * iconScale * bareGrow(), weight = FontWeight.Bold))
-        is StatusSlot.Paired -> Box(Modifier.size(glyph.dp)) {
+        is StatusSlot.Paired -> Box(Modifier.padding(start = (appearance.pairedGap + PAIRED_BAR_WIDTH - glyph * PAIRED_GLYPH_MARGIN).coerceAtLeast(0f).dp).size(glyph.dp)) {
             val colour = StatusBubble.levelColour(slot.charge)
             val share by animateFloatAsState(slot.charge.coerceIn(0, 100) / 100f, tween(500), label = "pairedCharge")
             GlyphIcon(Glyphs.bluetooth, ink, Modifier.size(glyph.dp))
             Canvas(Modifier.matchParentSize()) {
                 val width = PAIRED_BAR_WIDTH.dp.toPx()
-                val left = size.width * PAIRED_GLYPH_MARGIN - PAIRED_BAR_SPACE.dp.toPx() - width
+                val left = size.width * PAIRED_GLYPH_MARGIN - appearance.pairedGap.dp.toPx() - width
                 /* The bar was 90% of the box centred on it while the rune's ink runs 1 to 23 of its 24, and its ends were not snapped as the rune's origin is; it spans the rune's own ink, whole pixels at both ends. */
                 val glyphScale = minOf(size.width, size.height) / Glyphs.bluetooth.height
                 val glyphTop = kotlin.math.round((size.height - Glyphs.bluetooth.height * glyphScale) / 2f)
@@ -973,7 +980,7 @@ private const val PAIRED_BAR_WIDTH = 1.8f
 private const val PAIRED_INK_TOP = 1f
 private const val PAIRED_INK_BOTTOM = 23f
 private const val PAIRED_BAR_GAP = 1.5f
-private const val PAIRED_BAR_SPACE = 1f
+private const val SLOT_ROOM = 260
 /* The bar stood beside the glyph's box and pushed the rune right of where a bare Bluetooth mark stands; it is drawn inside the empty quarter the rune leaves on its left. */
 private const val PAIRED_GLYPH_MARGIN = 0.25f
 private const val PAIRED_EMPTY_ALPHA = 0.28f

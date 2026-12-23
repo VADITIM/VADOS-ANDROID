@@ -258,7 +258,8 @@ object ConnectivityWatch {
             // The charge was wiped on every ACL event as well, and the only thing that can refill it is the device's own BATTERY_LEVEL_CHANGED broadcast, which it sends when the level moves rather than when it is asked — so one profile link of a headset that holds several coming or going left the percentage gone until the headset was reconnected. It is held now for as long as anything is connected, and cleared where the connected set is rebuilt empty.
             BluetoothDevice.ACTION_ACL_CONNECTED -> {
                 val device = deviceOf(intent)
-                if (device != null) {
+                /* Any device that opens a link raises this, a stranger's earbuds asking to pair or a scanner's low-energy probe included, and each stood in the pill as connected; only a device paired with this phone counts. */
+                if (device != null && isPaired(device)) {
                     linkedTransports.getOrPut(device.address) { mutableSetOf() }.add(transportOf(intent))
                     nameOf(intent)?.takeIf { it.isNotEmpty() }?.let { linkedNames[device.address] = it; pairedNames.add(it) }
                 }
@@ -298,7 +299,7 @@ object ConnectivityWatch {
 
             BLUETOOTH_BATTERY -> {
                 val charge = intent.getIntExtra(BLUETOOTH_BATTERY_EXTRA, -1)
-                if (charge in 0..100) {
+                if (charge in 0..100 && deviceOf(intent)?.let(::isPaired) == true) {
                     nameOf(intent)?.takeIf { it.isNotEmpty() }?.let { pairedNames.add(it) }
                     if (pairedName == null) pairedName = pairedNames.firstOrNull()
                     pairedCharge = charge
@@ -338,7 +339,7 @@ object ConnectivityWatch {
             override fun onServiceConnected(profile: Int, proxy: android.bluetooth.BluetoothProfile) {
                 val devices = runCatching { proxy.connectedDevices }.getOrDefault(emptyList())
                 runCatching { adapter.closeProfileProxy(profile, proxy) }
-                devices.forEach { device ->
+                devices.filter(::isPaired).forEach { device ->
                     runCatching { device.name }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { found.add(it) }
                     // The charge only arrived on the headset's own level-changed broadcast, so a headset connected before the service started showed no ring until its level moved; the device is asked directly.
                     val charge = runCatching { device.javaClass.getMethod("getBatteryLevel").invoke(device) as Int }.getOrDefault(-1)
@@ -374,6 +375,8 @@ object ConnectivityWatch {
 
     private fun deviceOf(intent: Intent): BluetoothDevice? =
         intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
+
+    private fun isPaired(device: BluetoothDevice): Boolean = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
 
     private fun transportOf(intent: Intent): Int =
         intent.getIntExtra(BluetoothDevice.EXTRA_TRANSPORT, BluetoothDevice.TRANSPORT_AUTO)

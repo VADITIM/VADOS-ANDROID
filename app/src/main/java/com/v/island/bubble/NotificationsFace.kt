@@ -365,7 +365,7 @@ fun NotificationsFace(bubble: MainBubble, appearance: Appearance) {
                     val hidden = if (app in bubble.unfoldedApps) 0 else cluster.size - 1
                     val depth = shown.subList(0, index).takeLastWhile { it.head.owner == app }.size
                     val isClusterEnd = index == shown.lastIndex || shown[index + 1].head.owner != app
-                    if (depth == 0 && cluster.size > 1) key("divider-$app") { ClusterDivider(bubble, group.head, app in bubble.unfoldedApps) }
+                    if (depth == 0 && cluster.size > 1) key("divider-$app") { ClusterDivider(bubble, group.head, app in bubble.unfoldedApps && cluster.any { it !in bubble.leavingRows }) }
                     key(group.id) { NotificationRow(bubble, group, index == shown.lastIndex, depth, isClusterEnd, cluster, hidden, appearance) }
                 }
                 },
@@ -405,6 +405,9 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
         val above = cluster.subList(1, depth.coerceAtMost(cluster.size)).sumOf { (unfoldedHeights[it] ?: 0f).toDouble() }.toFloat()
         return ((clusterReach - above) / own).coerceIn(0f, 1f)
     }
+    fun sliceFloor(): Float = if (depth in 1..STACK_LAYERS && unfolded() < 1f) STACK_PEEK + CLUSTER_SEAM else 0f
+    /* A row being pulled out took part of its height in the list but was never cut to it, so its whole card of blur stood over the rows below with its text faded away until the finger let go; the row, its fill and its blur are all cut to the part pulled out so far, and the text stands from the start. */
+    fun sliceHeight(): Float = maxOf((unfoldedHeights[group.id] ?: 0f) * unfolded(), sliceFloor()) - CLUSTER_SEAM
     val currentHidden by androidx.compose.runtime.rememberUpdatedState(hidden)
     val currentCluster by androidx.compose.runtime.rememberUpdatedState(cluster)
     var isContentIn by remember { mutableStateOf(isUnfolding || isArriving || isShotIn) }
@@ -550,6 +553,13 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
         delay(order * END_BOUNCE_STAGGER)
         endBounce.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = END_BOUNCE_DAMPING, stiffness = END_BOUNCE_STIFFNESS), initialVelocity = bubble.endBounceSpeed)
     }
+    LaunchedEffect(bubble.clearRound) {
+        if (group.id !in bubble.leavingRows) return@LaunchedEffect
+        val order = bubble.clearOrder[group.id] ?: return@LaunchedEffect
+        delay(order * MainBubble.CLEAR_STAGGER)
+        trashSide = 1
+        drag.animateTo(SWIPE_AWAY, tween(SWIPE_OUT, easing = Curves.powerTwoIn))
+    }
     var headerShift by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var baseTop by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     var baseLeft by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
@@ -616,7 +626,7 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
             if (out < 1f) {
                 val box = bubble.rowBounds[group.id] ?: return@glass emptyList()
                 val inset = (1f - out) * minOf(depth, STACK_LAYERS) * STACK_INSET
-                val slice = Rect((box.left + inset) * density, box.top * density, (box.right - inset) * density, box.bottom * density)
+                val slice = Rect((box.left + inset) * density, box.top * density, (box.right - inset) * density, minOf(box.bottom, box.top + sliceHeight()) * density)
                 if (slice.height <= 0f || slice.width <= 0f) return@glass emptyList()
                 return@glass glassPieces(bubble, slice, group.id, band, corner, rise.value.coerceIn(0f, 1f) * wakeShown(group) * (1f - leave.value) * (STACK_SHARE + (1f - STACK_SHARE) * out) * (1f - swapped()), ::focused)
             }
@@ -634,11 +644,15 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
     LaunchedEffect(Unit) { pull.follow({ baseTop + cardHeight / 2f - Island.appearance.grab - Island.appearance.compactHeight / 2f }, { isInBand }) }
     Box(
         Modifier.fillMaxWidth()
+            .graphicsLayer {
+                clip = unfolded() < 1f || collapse.value > 0f
+                shape = ROW_CLIP
+            }
             .layout { measurable, constraints ->
                 val placeable = measurable.measure(constraints)
                 unfoldedHeights[group.id] = placeable.height / density
                 val out = unfolded()
-                val floor = if (depth in 1..STACK_LAYERS && out < 1f) (STACK_PEEK + CLUSTER_SEAM) * density else 0f
+                val floor = sliceFloor() * density
                 layout(placeable.width, maxOf(placeable.height * (1f - collapse.value) * out, floor).roundToInt()) { placeable.place(0, 0) }
             }
             .onGloballyPositioned {
@@ -697,22 +711,21 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
                 bubble.rowBounds[group.id] = Rect(bounds.left / Island.density, bounds.top / Island.density, bounds.right / Island.density, bounds.bottom / Island.density - stack)
                 if (pull.rise == 0f) bubble.rowRests[group.id] = bubble.rowBounds.getValue(group.id)
             }
-            /* An unfolding group's cards slid down out from under its first card, so the group opened as one sliding block; each card fades in from above as its room opens, top to bottom under the group's divider. */
             .graphicsLayer {
-                val out = if (depth > 0) unfolded() else 1f
-                alpha = (1f - collapse.value) * out
+                alpha = 1f - collapse.value
                 translationX = slide.value * size.width
-                translationY = -(1f - out) * UNFOLD_FALL * density
             }
             .drawBehind {
                 val out = unfolded()
                 if (depth == 0 || out >= 1f) return@drawBehind
                 val inset = (1f - out) * minOf(depth, STACK_LAYERS) * STACK_INSET * density
-                val half = size.height / 2f
+                val tall = minOf(size.height, sliceHeight() * density)
+                if (tall <= 0f) return@drawBehind
+                val half = tall / 2f
                 val top = androidx.compose.ui.geometry.CornerRadius(minOf(ROW_CORNER.toPx() * out, half))
                 val bottom = androidx.compose.ui.geometry.CornerRadius(minOf(ROW_CORNER.toPx(), half))
                 val fill = cardFill()
-                drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(inset, 0f, size.width - inset, size.height, top, top, bottom, bottom)) }, fill.copy(alpha = fill.alpha * (STACK_SHARE + (1f - STACK_SHARE) * out)))
+                drawPath(androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(inset, 0f, size.width - inset, tall, top, top, bottom, bottom)) }, fill.copy(alpha = fill.alpha * (STACK_SHARE + (1f - STACK_SHARE) * out)))
             },
     ) {
         if (isDragging || drag.value != 0f || trash.value != 0f) Box(Modifier.matchParentSize().padding(horizontal = TRASH_INSET.dp), contentAlignment = if (trashSide > 0) Alignment.CenterStart else Alignment.CenterEnd) {
@@ -850,13 +863,14 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
                                     isDragging = false
                                     if (isThrown) {
                                         Haptics.play(Haptic.Dismiss)
+                                        bubble.leaveGroup(group)
                                         launch {
                                             trash.animateTo(TRASH_FLASH, tween(120, easing = Curves.powerTwoOut))
                                             trash.animateTo(0f, tween(200, easing = Curves.leave))
                                         }
                                         drag.animateTo(side * SWIPE_AWAY, tween(SWIPE_OUT, easing = Curves.powerTwoIn))
                                         collapse.animateTo(1f, tween(ROW_COLLAPSE, easing = SMOOTH))
-                                        bubble.dismissGroup(group)
+                                        bubble.removeGroups(setOf(group.id))
                                     } else drag.animateTo(0f, tween(210, easing = Curves.grow))
                                 }
                             /* A short swipe under the slop still counted as a tap, so it opened the card with a tick; a finger that moved past TAP_SLOP is not a tap. */
@@ -874,10 +888,11 @@ private fun NotificationRow(bubble: MainBubble, group: NoticeGroup, isLast: Bool
                 /* A fingerprint unlock played the menu's leave on the lock cards, so their text shrank and rose inside the cards while the swipe only faded it; on the lock screen the text only fades. */
                 val leaving = if (bubble.isLockList) 0f else leave.value
                 val hazy = maxOf(1f - reveal.value, leaving)
-                alpha = reveal.value * (1f - leave.value) * ((unfolded() - UNFOLD_TEXT_FROM) / (1f - UNFOLD_TEXT_FROM)).coerceIn(0f, 1f)
+                val out = unfolded()
+                alpha = reveal.value * (1f - leave.value) * (out / UNFOLD_TEXT_SHARE).coerceIn(0f, 1f)
                 scaleX = 1f - ROW_LEAVE_SHRINK * leaving
                 scaleY = scaleX
-                translationY = -ROW_LEAVE_RISE * leaving * density
+                translationY = -(ROW_LEAVE_RISE * leaving + (1f - out) * UNFOLD_FALL) * density
                 renderEffect = if (hazy > 0.01f) androidx.compose.ui.graphics.BlurEffect(hazy * CONTENT_BLUR * density, hazy * CONTENT_BLUR * density, androidx.compose.ui.graphics.TileMode.Decal) else null
             },
         content = {
@@ -1145,7 +1160,7 @@ private const val LOCK_POP_DAMPING = 0.62f
 private const val LOCK_POP_STIFFNESS = 320f
 private const val NAME_SHARE = 0.9f
 private const val NAME_FADE_SHARE = 0.05f
-private const val UNFOLD_TEXT_FROM = 0.5f
+private const val UNFOLD_TEXT_SHARE = 0.25f
 private val SMOOTH = CubicBezierEasing(0.2f, 1f, 0.35f, 1f)
 private const val STACK_TUCK = 160
 private const val STACK_STAGGER = 60L
@@ -1374,7 +1389,7 @@ private fun ClusterDivider(bubble: MainBubble, head: Notice, isOpen: Boolean) {
                     alpha = name
                     translationY = (1f - name) * DIVIDER_NAME_RISE * density
                 },
-                style = type(0.62f, head.accent, appearance.headingFont, appearance.headingScale, spacing = 0.16f, weight = FontWeight.Bold),
+                style = type(0.62f, head.accent, appearance.headingFont, appearance.headingScale, spacing = 0.16f, weight = FontWeight.Bold).copy(shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = DIVIDER_NAME_SHADE), blurRadius = DIVIDER_NAME_BLUR * Island.density)),
                 maxLines = 1,
                 softWrap = false,
             )
@@ -1394,3 +1409,5 @@ private const val DIVIDER_LINE = 0.18f
 private const val DIVIDER_INSET = 14f
 private const val DIVIDER_NAME_GAP = 10f
 private const val DIVIDER_NAME_RISE = 6f
+private const val DIVIDER_NAME_SHADE = 0.75f
+private const val DIVIDER_NAME_BLUR = 5f

@@ -213,13 +213,14 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         val records = corrections.toList()
         worker.execute {
             val capsMode = if (isAutoShifting) connection.getCursorCapsMode(inputType) else 0
-            val words = if (isGuessing) readWords(connection, length = CONTEXT_BEHIND) else null
-            val rest = if (words != null) connection.getTextAfterCursor(WORDS_BEHIND, 0)?.toString().orEmpty().takeWhile(::isWordCharacter) else ""
-            val isTyping = rest.isEmpty() && words != null && isTypedByTaps(words.typed, typedTaps)
+            val rest = if (isGuessing) connection.getTextAfterCursor(WORDS_BEHIND, 0)?.toString().orEmpty().takeWhile(::isWordCharacter).trimEnd('\'') else ""
+            val words = if (isGuessing) readWords(connection, length = CONTEXT_BEHIND, rest = rest) else null
+            val wordTaps = typedTaps.dropLast(words?.closing?.length ?: 0)
+            val isTyping = rest.isEmpty() && words != null && isTypedByTaps(words.typed, wordTaps)
             val started = System.nanoTime()
-            val guess = words?.let { Prediction.guess(it.typed + rest, it.before + rest, typedTaps, !isTyping, isCorrectingField) }
+            val guess = words?.let { Prediction.guess(it.typed + rest, it.before + rest, wordTaps, !isTyping, isCorrectingField) }
             if (guess != null) guessTimes.add(System.nanoTime() - started)
-            val record = if (words != null && !isTyping) records.lastOrNull { it.start == at - words.typed.length && it.word == words.typed + rest } else null
+            val record = if (words != null && !isTyping) records.lastOrNull { it.start == at - words.closing.length - words.typed.length && it.word == words.typed + rest } else null
             val pending = if (words != null) guess?.correction?.let { Correction(words.typed, it, guess.alternatives, words.before.dropLast(words.typed.length)) } else null
             main.post {
                 if (ticket != generation) return@post
@@ -336,16 +337,17 @@ class KeyboardService : InputMethodService(), KeyboardActions {
     private fun autocorrect(connection: InputConnection): Boolean {
         val pending = correction ?: return false
         val words = readWords(connection) ?: return false
-        if (words.typed != pending.typed || !isTypedByTaps(words.typed, taps)) return false
-        val committed = pending.word + " "
-        val typedTaps = taps.toList()
+        val typedTaps = taps.dropLast(words.closing.length)
+        if (words.typed != pending.typed || !isTypedByTaps(words.typed, typedTaps)) return false
+        val committed = pending.word + words.closingFor(pending.word) + " "
+        val allTaps = taps.toList()
         connection.beginBatchEdit()
-        connection.deleteSurroundingText(words.typed.length, 0)
+        connection.deleteSurroundingText(words.typed.length + words.closing.length, 0)
         connection.commitText(committed, 1)
         connection.endBatchEdit()
-        undo = Undo(committed, words.typed, typedTaps)
         val start = absoluteCursor(connection, committed.length)?.minus(committed.length) ?: -1
         val record = Committed(start, pending.word, words.typed, pending.alternatives, pending.before)
+        undo = Undo(committed, words.typed + words.closing, allTaps, record)
         lastCorrection = record
         if (start >= 0) {
             corrections.add(record)
@@ -411,7 +413,7 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         connection.endBatchEdit()
         taps.clear()
         taps.addAll(undo.taps)
-        corrections.removeAll { it.typed == undo.typed && it.word + " " == undo.committed }
+        undo.record?.let(corrections::remove)
         return true
     }
 
@@ -536,14 +538,19 @@ class KeyboardService : InputMethodService(), KeyboardActions {
 
     override fun onClose() = requestHideSelf(0)
 
-    private class Words(val typed: String, val before: String)
+    private class Words(val typed: String, val before: String, val closing: String) {
+        fun closingFor(word: String) = closing.ifEmpty { if (typed.endsWith('\'') && '\'' !in word) "'" else "" }
+    }
     private class Correction(val typed: String, val word: String, val alternatives: List<Prediction.Scored>, val before: String)
     private class Committed(val start: Int, val word: String, val typed: String, val alternatives: List<Prediction.Scored>, val before: String)
-    private class Undo(val committed: String, val typed: String, val taps: List<Tap>)
+    private class Undo(val committed: String, val typed: String, val taps: List<Tap>, val record: Committed? = null)
 
-    private fun readWords(connection: InputConnection, separator: String = "", length: Int = WORDS_BEHIND): Words? {
+    /* An apostrophe always counted as part of the word, so a word in single quotes was guessed and replaced together with its quotes and lost them; the quotes stand outside the word, and what replaces it keeps them. */
+    private fun readWords(connection: InputConnection, separator: String = "", length: Int = WORDS_BEHIND, rest: String = ""): Words? {
         val before = connection.getTextBeforeCursor(length, 0)?.toString()?.removeSuffix(separator) ?: return null
-        return Words(before.takeLastWhile(::isWordCharacter), before)
+        val typed = before.takeLastWhile(::isWordCharacter).trimStart('\'')
+        val closing = if (rest.isEmpty() && openingQuote.containsMatchIn(before.dropLast(typed.length))) typed.takeLastWhile { it == '\'' } else ""
+        return Words(typed.dropLast(closing.length), before.dropLast(closing.length), closing)
     }
 
     private fun isWordCharacter(character: Char) = character.isLetter() || character == '\''
@@ -553,7 +560,7 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         val typedTaps = taps.toList()
         worker.execute {
             val words = readWords(connection, separator) ?: return@execute
-            if (!isTypedByTaps(words.typed, typedTaps)) return@execute
+            if (words.closing.isNotEmpty() || !isTypedByTaps(words.typed, typedTaps)) return@execute
             Prediction.learn(words.before.dropLast(words.typed.length), words.typed, words.typed, typedTaps)
         }
     }
@@ -562,15 +569,17 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         val connection = currentInputConnection ?: return
         unmark(connection)
         state.forgetting = null
-        val words = readWords(connection) ?: return
         val after = connection.getTextAfterCursor(WRONG_WORD_REACH, 0)?.toString().orEmpty()
-        val rest = after.takeWhile(::isWordCharacter)
-        val trailingSpace = if (after.getOrNull(rest.length) == ' ') 1 else 0
+        val behind = after.takeWhile(::isWordCharacter)
+        val rest = behind.trimEnd('\'')
+        val words = readWords(connection, rest = rest) ?: return
+        val trailingSpace = if (after.getOrNull(behind.length) == ' ') 1 else 0
+        val closing = words.closingFor(word) + behind.drop(rest.length)
         connection.beginBatchEdit()
-        connection.deleteSurroundingText(words.typed.length, rest.length + trailingSpace)
-        connection.commitText("$word ", 1)
+        connection.deleteSurroundingText(words.typed.length + words.closing.length, behind.length + trailingSpace)
+        connection.commitText("$word$closing ", 1)
         connection.endBatchEdit()
-        val typedTaps = taps.toList()
+        val typedTaps = taps.dropLast(words.closing.length)
         val isKept = word == correction?.typed || word == revertible?.typed
         revertible?.let { if (word == it.typed) corrections.remove(it) }
         val previous = lastCorrection
@@ -580,8 +589,8 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         revertible = null
         state.keptWord = null
         if (isReplacingWord) {
-            val from = cursor - words.typed.length + word.length + 1
-            val remaining = after.drop(rest.length + trailingSpace)
+            val from = cursor - words.typed.length - words.closing.length + word.length + closing.length + 1
+            val remaining = after.drop(behind.length + trailingSpace)
             worker.execute { jumpToWrongWord(connection, from, remaining) }
         }
         if (isLearning) worker.execute { Prediction.learn(words.before.dropLast(words.typed.length), word, words.typed, typedTaps) }
@@ -593,13 +602,33 @@ class KeyboardService : InputMethodService(), KeyboardActions {
 
     private fun exactOrZero(measureSpec: Int) = if (View.MeasureSpec.getMode(measureSpec) == View.MeasureSpec.EXACTLY) View.MeasureSpec.getSize(measureSpec) else 0
 
-    override fun onTwoFingerSwipe(isDown: Boolean) {
+    override fun onTwoFingerSwipe(swipe: TwoFingerSwipe) {
         val connection = currentInputConnection ?: return
         unmark(connection)
-        if (isDown) {
-            connection.performContextMenuAction(android.R.id.selectAll)
-            connection.performContextMenuAction(android.R.id.copy)
-        } else if (!pasteNewestImage(connection)) connection.performContextMenuAction(android.R.id.paste)
+        when (swipe) {
+            TwoFingerSwipe.Copy -> {
+                connection.performContextMenuAction(android.R.id.selectAll)
+                connection.performContextMenuAction(android.R.id.copy)
+            }
+            TwoFingerSwipe.Paste -> if (!pasteNewestImage(connection)) connection.performContextMenuAction(android.R.id.paste)
+            TwoFingerSwipe.Undo -> sendTurn(connection, isRedo = false)
+            TwoFingerSwipe.Redo -> sendTurn(connection, isRedo = true)
+        }
+    }
+
+    private fun sendTurn(connection: InputConnection, isRedo: Boolean) {
+        taps.clear()
+        undo = null
+        lastCorrection = null
+        corrections.clear()
+        val control = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+        val held = if (isRedo) control or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else control
+        sendKey(connection, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_DOWN, control)
+        if (isRedo) sendKey(connection, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.ACTION_DOWN, held)
+        sendKey(connection, KeyEvent.KEYCODE_Z, KeyEvent.ACTION_DOWN, held)
+        sendKey(connection, KeyEvent.KEYCODE_Z, KeyEvent.ACTION_UP, held)
+        if (isRedo) sendKey(connection, KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.ACTION_UP, control)
+        sendKey(connection, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.ACTION_UP, 0)
     }
 
     /* A two-finger paste only pasted the clipboard, so a screenshot just taken had to be shared into the app by hand; whichever is newer of the latest screenshot and the latest copy is pasted, an image only where the field takes one. */
@@ -685,5 +714,6 @@ class KeyboardService : InputMethodService(), KeyboardActions {
         const val SUGGESTIONS = 3
         // Mirrors Prediction's word pattern, so a word the service jumps to is the word the engine reads.
         val wordPattern = Regex("\\p{L}+(?:'\\p{L}+)*")
+        val openingQuote = Regex("(?<![\\p{L}\\p{N}'])'+(?=\\p{L}|$)")
     }
 }

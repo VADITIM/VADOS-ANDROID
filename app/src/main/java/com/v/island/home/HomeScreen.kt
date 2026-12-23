@@ -326,6 +326,7 @@ fun HomeScreen(state: HomeState, assistant: Assistant, onBlur: (Float) -> Unit, 
     val drawerGrid = state.settings.drawer
     val drawerPages = remember(state.catalog.apps, drawerGrid) { state.catalog.apps.chunked(drawerGrid.cells).ifEmpty { listOf(emptyList()) } }
     val drawerPager = rememberPagerState { drawerPages.size }
+    remember(drawerPager) { state.drawerPager = drawerPager }
     LaunchedEffect(isDrawerShown) {
         if (!isDrawerShown) state.markedKey = null
     }
@@ -354,6 +355,7 @@ fun HomeScreen(state: HomeState, assistant: Assistant, onBlur: (Float) -> Unit, 
     Box(
         Modifier
             .fillMaxSize()
+            .secondFinger(state)
             .pointerInput(Unit) { pullGestures(state) },
     ) {
         val backdrop = remember { Backdrop() }
@@ -827,9 +829,10 @@ fun AppIcon(state: HomeState, app: App, payload: Payload, modifier: Modifier, ha
     val view = LocalView.current
     val bounds = remember { arrayOf(Rect.Zero) }
     val isLifted = state.drag?.payload == payload
+    val isGathered = !isLifted && state.drag?.holds(payload) == true
     Column(
         modifier
-            .graphicsLayer { alpha = if (isLifted) 0f else 1f }
+            .graphicsLayer { alpha = if (isLifted) 0f else if (isGathered) GATHERED_ALPHA else 1f }
             .onGloballyPositioned { bounds[0] = it.boundsInRoot() }
             .liftable(
                 key = payload,
@@ -960,6 +963,8 @@ private fun DrawerLayer(state: HomeState, pages: List<List<App>>, pager: PagerSt
                         scaleX = 1f - RETRACT_WIDTH * missing
                         scaleY = 1f - RETRACT_HEIGHT * missing
                     },
+                /* Turning a page under a held app dropped it, because its own page left the composition with the gesture on it. */
+                beyondViewportPageCount = if (state.drag?.isFromDrawer == true) pages.size else 0,
             ) { page ->
                 BoxWithConstraints(Modifier.fillMaxSize().padding(vertical = overflow).padding(horizontal = GRID_SIDE)) {
                     val cellWidth = maxWidth / grid.columns
@@ -2069,10 +2074,31 @@ private fun WidgetSearch(query: String, onQuery: (String) -> Unit) {
     }
 }
 
+private const val GATHERED_ALPHA = 0.3f
+private const val GATHER_SHOWN = 4
+private val GATHER_STEP = 9.dp
+
 @Composable
 private fun DragLayer(state: HomeState) {
     val drag = state.drag ?: return
     val density = LocalDensity.current
+    drag.gathered.withIndex().reversed().forEach { (index, held) ->
+        key(held.payload) {
+            val arrival = remember { Animatable(0f) }
+            LaunchedEffect(Unit) { arrival.animateTo(1f, spring(HomeState.LAND_DAMPING, HomeState.STIFFNESS)) }
+            val place by animateFloatAsState((index + 1).coerceAtMost(GATHER_SHOWN).toFloat(), label = "gatherPlace")
+            Image(
+                held.app.icon,
+                null,
+                Modifier.size(ICON).graphicsLayer {
+                    val centre = drag.pointer - drag.grab + Offset(drag.size.width, drag.size.height) / 2f + Offset(GATHER_STEP.toPx(), -GATHER_STEP.toPx()) * place
+                    val at = held.from + (centre - held.from) * arrival.value
+                    translationX = at.x - size.width / 2f
+                    translationY = at.y - size.height / 2f
+                },
+            )
+        }
+    }
     Box(
         Modifier
             .offset { (drag.pointer - drag.grab).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }

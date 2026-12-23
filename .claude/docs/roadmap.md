@@ -1286,6 +1286,21 @@ Built in 0.50.0, none of it walked on the phone yet.
 - [ ] Keyboard: opening the clipboard and dragging its handle no longer resize the app underneath on every frame (`KeyboardState.insetReach`). ! 0.50.1: the handle drag read the panel's own growth as finger travel and jumped; the window stands at the tallest reach while the clipboard is open and the panel grows inside it (`panelTop`, the blur's top moved by `onPanelTop`). ! 0.50.3: pulled down past `CLIPBOARD_LEAVE` it closes back to the keys, and the whole top band is the handle so a pull beside it no longer closes the keyboard.
 - [ ] Dashboard: the toggle row's Y in a call has its own setting for the expanded Now pill (`shiftTogglesCallOpenY`, 0.50.2).
 
+## Phase Y — gaps, multi-finger, notifications leaving (2026-12-23)
+
+Built in 0.54.0, none of it walked on the phone yet.
+
+- [ ] Settings: Icon gaps card, one gap per status icon plus Bluetooth to its battery bar (`iconGap*`).
+- [ ] Launcher: with an app held, a second finger taps others into the stack or swipes the page (`secondFinger`, `gatherAt`, `turnPage`).
+- [ ] Launcher: Uninstall opens the system's question (`REQUEST_DELETE_PACKAGES`).
+- [ ] Launcher: the app-to-home entry plays every time (three causes found by reading, not reproduced).
+- [ ] Keyboard: two fingers left undo, right redo.
+- [ ] Keyboard: autocorrect keeps the quotes around a word.
+- [ ] Keyboard: the clipboard button closes the clipboard again; keys and clipboard cross over.
+- [ ] Notification center: a swiped card does not fly home when the menu closes; clear all animates; a group's cards are sharp while pulled open; the group's name has a soft shade behind it.
+- [ ] Status pill: only devices paired with the phone show as connected.
+- [ ] Status pill: Bluetooth arriving or leaving no longer moves the other icons.
+
 ## Phase K — the keyboard (2026-12-07)
 
 Our own system keyboard, so nothing relies on the Samsung keyboard or Gboard: an

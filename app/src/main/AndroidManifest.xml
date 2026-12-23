@@ -33,6 +33,8 @@
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- The home screen lists every app and every widget provider; sideload only, so no Play policy applies. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Without it the system closes its uninstall question before showing it, so Uninstall only flickered the launcher. -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
 
     
 

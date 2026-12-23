@@ -1,3 +1,10 @@
+# 0.54.0
+
+- Status pill: Settings has an Icon gaps card with the gap right of each icon and between Bluetooth and its battery bar. An icon arriving or leaving no longer pushes the others aside. Only devices paired with the phone show as connected.
+- Launcher: while holding an app, tap others with a second finger to pick them up too, or swipe with it to turn the page. Uninstall works. Coming home from an app plays its animation in cases where it was skipped.
+- Keyboard: swipe two fingers left to undo, right to redo. Autocorrect keeps quotes around a word. The clipboard button also closes the clipboard, and keys and clipboard cross over.
+- Notification center: a card swiped away no longer flies home when the menu closes right after. Clear all sends the cards out one by one. Grouped cards are sharp while pulled open, and the group name has a soft shade behind it.
+
 # 0.53.0
 
 - Alert: a further message from the same sender grows the card down to hold it (up to three rows, ending in an ellipsis when cut) and is then typed in row by row; one arriving while a line is still typing waits and is typed in after it.

@@ -84,6 +84,7 @@ val STATES = listOf(
 const val PUNCH_PILL = "Punch Pill"
 
 private fun iconSize(key: String, name: String) = Field.Number(Screen.GENERAL, "Clock and Status", "Status icons", key, name, 50, 200, step = 5, unit = "%")
+private fun iconGap(key: String, name: String) = Field.Number(Screen.GENERAL, "Clock and Status", "Icon gaps", key, name, 0, 200, step = 5, scale = 10, unit = "dp")
 private fun shift(section: String, xKey: String, yKey: String, prefix: String = "") = listOf(
     Field.Number(Screen.DASHBOARD, "Modules", section, xKey, "${prefix}X-Position", -300, 300, unit = "dp"),
     Field.Number(Screen.DASHBOARD, "Modules", section, yKey, "${prefix}Y-Position", -300, 300, unit = "dp"),
@@ -134,6 +135,17 @@ val FIELDS: List<Field> = run {
         iconSize("iconSizeGeneration", "Data connectivity"),
         iconSize("iconSizeBattery", "Battery"),
         Field.Font(general, clock, "Status icons", "fontStatus", "fontSizeStatus", "Status font"),
+        Field.Special(general, clock, "Icon gaps", Field.Kind.STATUS_DEMO),
+        // Mirrors slots() in StatusBubble.kt, left to right.
+        iconGap("iconGapPaired", "Bluetooth and its battery"),
+        iconGap("iconGapBluetooth", "Right of Bluetooth"),
+        iconGap("iconGapUsb", "Right of USB"),
+        iconGap("iconGapHotspot", "Right of Hotspot"),
+        iconGap("iconGapZen", "Right of Focus mode"),
+        iconGap("iconGapWifi", "Right of Wifi"),
+        iconGap("iconGapEthernet", "Right of Ethernet"),
+        iconGap("iconGapMobile", "Right of Network"),
+        iconGap("iconGapGeneration", "Right of Data connectivity"),
         Field.Special(general, clock, "Battery", Field.Kind.STATUS_DEMO),
         Field.Choice(general, clock, "Battery", "statusBatteryWhite", "Battery colour", listOf("Colour", "White")),
         Field.Toggle(general, clock, "Battery", "statusBatteryPercent", "Battery percentage"),
@@ -172,7 +184,7 @@ val FIELDS: List<Field> = run {
         Field.Vibration(Screen.KEYBOARD, setup, "Vibration", "keyboardVibrationSpace", "keyboardVibrationSpaceStrength", "Space and cursor"),
         Field.Vibration(Screen.KEYBOARD, setup, "Vibration", "keyboardVibrationFunction", "keyboardVibrationFunctionStrength", "Function keys"),
         Field.Vibration(Screen.KEYBOARD, setup, "Vibration", "keyboardVibrationSwipe", "keyboardVibrationSwipeStrength", "Swipe down"),
-        Field.Vibration(Screen.KEYBOARD, setup, "Vibration", "keyboardVibrationTwoFingers", "keyboardVibrationTwoFingersStrength", "Two-finger copy and paste"),
+        Field.Vibration(Screen.KEYBOARD, setup, "Vibration", "keyboardVibrationTwoFingers", "keyboardVibrationTwoFingersStrength", "Two-finger gestures"),
         Field.Special(Screen.KEYBOARD, layout, "Characters", Field.Kind.ALTERNATES, "Swipe characters"),
         Field.Special(Screen.KEYBOARD, layout, "Characters", Field.Kind.SYMBOL_PAGES, "Symbol keys"),
         Field.Special(Screen.KEYBOARD, layout, "Characters", Field.Kind.KEY_PREVIEW),

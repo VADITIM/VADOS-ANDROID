@@ -44,9 +44,21 @@ sealed interface Payload {
     data class Found(val app: App) : Payload
 }
 
+class Gathered(val app: App, val payload: Payload, val from: Offset)
+
 class Drag(val payload: Payload, val icon: ImageBitmap?, val size: Size, val grab: Offset, pointer: Offset) {
+    private val origin = pointer
+    var gathered by mutableStateOf(emptyList<Gathered>())
     var pointer by mutableStateOf(pointer)
     var travelled = 0f
+
+    /* Travel added up every tremble of the finger, so an app held still while others were tapped closed the drawer by itself after a moment; it is the farthest the finger has been from where it lifted. */
+    fun moveBy(delta: Offset) {
+        pointer += delta
+        travelled = max(travelled, (pointer - origin).getDistance())
+    }
+
+    fun holds(payload: Payload) = this.payload == payload || gathered.any { it.payload == payload }
     val width get() = (payload as? Payload.Placed)?.tile?.cell?.width ?: 1
     val height get() = (payload as? Payload.Placed)?.tile?.cell?.height ?: 1
     val isFromDrawer get() = payload is Payload.Fresh
@@ -118,14 +130,22 @@ class HomeState(private val context: Context, val catalog: AppCatalog, val widge
         playUnlock()
     }
 
-    private fun playUnlock() = play(Tuning.unlockEntry)
+    private fun playUnlock() {
+        isAway = false
+        play(Tuning.unlockEntry)
+    }
+
+    fun markAway() {
+        isAway = true
+    }
 
     /* Leaving an app only sprang home back from its recede, so the way home came back could not be shaped like the unlock; it plays the same entry off its own knobs. */
     fun returnFromApp() {
         /* Whether an app had been opened was read off the recede having moved, and an app left before home had drawn a frame of it (the Now pill still flying into Main) found it at 0 and came back with no exit; leaving is kept as its own flag. */
         val wasAway = isAway
         isAway = false
-        if (!wasAway || unlockJob?.isActive == true) return recede(false)
+        /* An entry's clock runs well past what is seen of it, and coming back while the last one still ran skipped the next, so an app opened and left quickly came home with no animation; only an unlock with nothing opened since keeps its own. */
+        if (!wasAway) return recede(false)
         scope.launch { recede.snapTo(0f) }
         play(Tuning.exitEntry)
     }
@@ -315,11 +335,94 @@ class HomeState(private val context: Context, val catalog: AppCatalog, val widge
 
     fun move(delta: Offset) {
         val current = drag ?: return
-        current.pointer += delta
-        current.travelled += delta.getDistance()
+        current.moveBy(delta)
         if (current.payload is Payload.Found && current.travelled >= MENU_TRAVEL && search.targetValue != 0f) closeSearch()
         // Holding an app in the drawer threw home up at once, so a hold for the app's menu left the drawer; the drawer gives way only once the app is carried as far as a drag that leaves the menu behind.
         if (current.payload is Payload.Fresh && current.travelled >= MENU_TRAVEL && drawer.targetValue != 0f) scope.launch { drawer.animateTo(0f, spring(DAMPING, STIFFNESS)) }
+    }
+
+    lateinit var drawerPager: PagerState
+
+    fun turnPage(direction: Int) {
+        val current = drag ?: return
+        val isDrawer = drawer.targetValue > 0.5f
+        val turned = if (isDrawer) drawerPager else pager
+        val page = turned.targetPage + direction
+        if (page !in 0 until turned.pageCount) return
+        /* A page turned under a held app would otherwise end in that app's menu once it was let go without having been moved. */
+        if (!isDrawer) current.travelled = max(current.travelled, MENU_TRAVEL)
+        Haptics.play(Haptic.Release)
+        scope.launch { turned.animateScrollToPage(page) }
+    }
+
+    fun gatherAt(position: Offset) {
+        val current = drag ?: return
+        if (!current.isSingleApp || search.targetValue > 0.5f) return
+        val found = appAt(position) ?: return
+        if (found.payload == current.payload) return
+        Haptics.play(Haptic.Toggle)
+        val without = current.gathered.filter { it.payload != found.payload }
+        current.gathered = if (without.size < current.gathered.size) without else without + found
+    }
+
+    private fun appAt(position: Offset): Gathered? {
+        val isDrawer = drawer.targetValue > 0.5f
+        if (!isDrawer && dockBounds.contains(position)) {
+            val reach = dockBounds.height
+            val column = when {
+                position.x < dockBounds.left + reach -> 0
+                position.x > dockBounds.right - reach -> DOCK_SLOTS - 1
+                else -> return null
+            }
+            val tile = tiles.firstOrNull { it.cell.isDock && it.cell.column == column } as? AppTile ?: return null
+            return catalog.find(tile.key)?.let { Gathered(it, Payload.Placed(tile), position) }
+        }
+        if (gridBounds.isEmpty || !gridBounds.contains(position)) return null
+        val shown = if (isDrawer) settings.drawer else grid
+        val wide = gridBounds.width / shown.columns
+        val tall = gridBounds.height / shown.rows
+        val column = ((position.x - gridBounds.left) / wide).toInt().coerceAtMost(shown.columns - 1)
+        val row = ((position.y - gridBounds.top) / tall).toInt().coerceAtMost(shown.rows - 1)
+        val centre = Offset(gridBounds.left + (column + 0.5f) * wide, gridBounds.top + (row + 0.5f) * tall)
+        if (isDrawer) return catalog.apps.getOrNull(drawerPager.currentPage * shown.cells + row * shown.columns + column)?.let { Gathered(it, Payload.Fresh(it), centre) }
+        val tile = tiles.firstOrNull { it.cell.overlaps(Cell(pager.currentPage, column, row)) } as? AppTile ?: return null
+        return catalog.find(tile.key)?.let { Gathered(it, Payload.Placed(tile), centre) }
+    }
+
+    private fun dropTogether(current: Drag) {
+        if (drawer.targetValue != 0f) scope.launch { drawer.animateTo(0f, spring(DAMPING, STIFFNESS)) }
+        val payloads = listOf(current.payload) + current.gathered.map { it.payload }
+        val carried = payloads.mapNotNull { (it as? Payload.Placed)?.tile?.id }.toSet()
+        val left = tiles.filter { it.id !in carried }
+        if (isOverRemove(current)) {
+            commit(left)
+            Haptics.play(Haptic.Dismiss)
+            return
+        }
+        var board = (current.payload as? Payload.Foldered)?.let { takenOut(left, it.folderId, it.app.key) } ?: left
+        val landing = folderTarget(current)?.let { folder -> board.firstOrNull { it.id == folder.id } }
+        if (landing != null) {
+            val filled = payloads.fold(landing) { tile, payload -> merged(tile, keyOf(payload)!!) }
+            commit(board.map { if (it.id == landing.id) filled else it })
+            Haptics.play(Haptic.Snap)
+            return
+        }
+        val target = target(current)
+        payloads.forEach { payload ->
+            val tile = (payload as? Payload.Placed)?.tile
+            val wanted = target ?: tile?.cell
+            val cell = wanted?.let { board.isFreeOrNearest(it, null) } ?: board.firstFreeAnywhere(1, 1, grid, pager.currentPage)
+            board = board + (tile?.at(cell) ?: AppTile(newId(), cell, keyOf(payload)!!))
+        }
+        commit(board)
+        Haptics.play(Haptic.Release)
+    }
+
+    private fun keyOf(payload: Payload): String? = when (payload) {
+        is Payload.Placed -> (payload.tile as? AppTile)?.key
+        is Payload.Fresh -> payload.app.key
+        is Payload.Foldered -> payload.app.key
+        is Payload.Found -> payload.app.key
     }
 
     fun target(current: Drag): Cell? {
@@ -342,7 +445,7 @@ class HomeState(private val context: Context, val catalog: AppCatalog, val widge
         val row = ((current.pointer.y - gridBounds.top) / cell.height).toInt()
         val draggedId = (current.payload as? Payload.Placed)?.tile?.id
         val occupant = tiles.firstOrNull {
-            it.id != draggedId && (it is AppTile || it is FolderTile) && it.cell.overlaps(Cell(pager.currentPage, column, row))
+            it.id != draggedId && current.gathered.none { held -> (held.payload as? Payload.Placed)?.tile?.id == it.id } && (it is AppTile || it is FolderTile) && it.cell.overlaps(Cell(pager.currentPage, column, row))
         } ?: return null
         val centre = Offset(gridBounds.left + (occupant.cell.column + 0.5f) * cell.width, gridBounds.top + (occupant.cell.row + 0.5f) * cell.height)
         return occupant.takeIf { (current.pointer - centre).getDistance() < FOLDER_REACH * min(cell.width, cell.height) }
@@ -358,6 +461,7 @@ class HomeState(private val context: Context, val catalog: AppCatalog, val widge
     fun drop() {
         val current = drag ?: return
         drag = null
+        if (current.gathered.isNotEmpty()) return dropTogether(current)
         val payload = current.payload
         val anchor = Rect(current.pointer - current.grab, current.size)
         val finger = current.pointer
@@ -374,12 +478,7 @@ class HomeState(private val context: Context, val catalog: AppCatalog, val widge
             remove((payload as Payload.Placed).tile)
             return
         }
-        val key = when (payload) {
-            is Payload.Placed -> (payload.tile as? AppTile)?.key
-            is Payload.Fresh -> payload.app.key
-            is Payload.Foldered -> payload.app.key
-            is Payload.Found -> payload.app.key
-        }
+        val key = keyOf(payload)
         val folder = folderTarget(current)
         val base = if (payload is Payload.Foldered) takenOut(tiles, payload.folderId, payload.app.key) else tiles
         if (folder != null && key != null) {

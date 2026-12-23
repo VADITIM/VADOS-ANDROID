@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -87,6 +88,9 @@ const val PANEL_PADDING = 8
 const val CLIPBOARD_REACH = 1.5f
 const val CLIPBOARD_REACH_MOST = 2.5f
 private const val CLIPBOARD_LEAVE = 1.25f
+private const val CLIPBOARD_SWAP = 240
+private const val SWAP_SHARE = 0.6f
+private const val SWAP_TRAVEL = 28
 private const val HANDLE_WIDTH = 36
 private const val HANDLE_HEIGHT = 4
 const val REPEAT_DELAY = 400L
@@ -126,6 +130,8 @@ private val panelBorder = Color(0x26FFFFFF)
 private val pressTint = Color(0x29FFFFFF)
 private val popupBase = Color(0xFF1E1E1E)
 
+enum class TwoFingerSwipe { Copy, Paste, Undo, Redo }
+
 interface KeyboardActions {
     fun onKey(key: Key)
     fun onLetterTap(tap: Tap)
@@ -133,7 +139,7 @@ interface KeyboardActions {
     fun onMoveCursor(steps: Int, isSelecting: Boolean, isStart: Boolean): Boolean
     fun onMoveLine(lines: Int, isSelecting: Boolean)
     fun onPaste(clip: Clip)
-    fun onTwoFingerSwipe(isDown: Boolean)
+    fun onTwoFingerSwipe(swipe: TwoFingerSwipe)
     fun onSuggestion(word: String)
     fun onForget(word: String)
     fun onPanelShift(pixels: Float)
@@ -170,6 +176,7 @@ class KeyboardState {
     var forgetting by mutableStateOf<String?>(null)
     var nextLetters: Map<Char, Float> = emptyMap()
     var isTwoFingers = false
+    var isTwoFingerAcross by mutableStateOf(false)
     var twoFingerPull by mutableFloatStateOf(0f)
     var isTwoFingerDone by mutableStateOf(false)
     var isClosing = false
@@ -258,7 +265,7 @@ fun Keyboard(state: KeyboardState, actions: KeyboardActions) {
         if (state.isPullingClipboard) snap() else spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
         label = "clipboardReach",
     )
-    val handle by animateFloatAsState(if (state.isClipboardOpen) 1f else 0f, tween(220), label = "clipboardHandle")
+    val clipboardShown by animateFloatAsState(if (state.isClipboardOpen) 1f else 0f, tween(CLIPBOARD_SWAP, easing = Curves.grow), label = "clipboardShown")
     val view = androidx.compose.ui.platform.LocalView.current
     LaunchedEffect(state.insetReach) { view.requestLayout() }
     /* The panel's own height was the keyboard window's, so every frame of the clipboard's growth and of a handle drag laid the whole window out again; the window stands at the tallest reach while the clipboard is open and the panel grows inside it, its blur's top moved to match. */
@@ -282,25 +289,41 @@ fun Keyboard(state: KeyboardState, actions: KeyboardActions) {
             .pointerInput(Unit) { detectKeyTouches(state, actions, scope) },
     ) {
         Column(Modifier.fillMaxWidth().padding(PANEL_PADDING.dp), verticalArrangement = Arrangement.spacedBy(KEY_GAP.dp)) {
-            Toolbar(state, actions::onSuggestion, actions::onForget)
-            if (state.isClipboardOpen) ClipboardPanel(state, (keysTall + restTall * (reach - 1f)).roundToInt(), actions::onPaste)
-            else rows.forEach { row ->
-                Row(Modifier.fillMaxWidth().height(keyHeight.dp), horizontalArrangement = Arrangement.spacedBy(KEY_GAP.dp)) {
-                    row.forEach { key ->
-                        if (key is Key.Gap) Spacer(Modifier.weight(key.weight))
-                        else KeyCap(key, state, Modifier.weight(state.look.weightOf(key)))
+            Toolbar(state, { clipboardShown }, actions::onSuggestion, actions::onForget)
+            /* The keys and the clipboard swapped in one frame while the panel was still growing, so the view jumped; both stand through the swap, the keys sinking away as the clips rise in over them. */
+            Box(Modifier.fillMaxWidth().height((keysTall + restTall * (reach - 1f)).coerceAtLeast(0f).dp)) {
+                if (clipboardShown < 1f) Column(
+                    Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true).graphicsLayer {
+                        alpha = (1f - clipboardShown / SWAP_SHARE).coerceIn(0f, 1f)
+                        translationY = clipboardShown * SWAP_TRAVEL.dp.toPx()
+                    },
+                    verticalArrangement = Arrangement.spacedBy(KEY_GAP.dp),
+                ) {
+                    rows.forEach { row ->
+                        Row(Modifier.fillMaxWidth().height(keyHeight.dp), horizontalArrangement = Arrangement.spacedBy(KEY_GAP.dp)) {
+                            row.forEach { key ->
+                                if (key is Key.Gap) Spacer(Modifier.weight(key.weight))
+                                else KeyCap(key, state, Modifier.weight(state.look.weightOf(key)))
+                            }
+                        }
                     }
                 }
+                if (clipboardShown > 0f) Box(
+                    Modifier.graphicsLayer {
+                        alpha = ((clipboardShown - 1f + SWAP_SHARE) / SWAP_SHARE).coerceIn(0f, 1f)
+                        translationY = (1f - clipboardShown) * SWAP_TRAVEL.dp.toPx()
+                    },
+                ) { ClipboardPanel(state, (keysTall + restTall * (reach - 1f)).roundToInt().coerceAtLeast(0)) { if (state.isClipboardOpen) actions.onPaste(it) } }
             }
         }
         if (!state.isClipboardOpen) KeyPopups(state)
-        if (handle > 0f) Box(
+        if (clipboardShown > 0f) Box(
             Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = 2.dp)
                 .graphicsLayer {
-                    alpha = handle
-                    scaleX = 0.4f + 0.6f * handle
+                    alpha = clipboardShown
+                    scaleX = 0.4f + 0.6f * clipboardShown
                 }
                 .size(HANDLE_WIDTH.dp, HANDLE_HEIGHT.dp)
                 .clip(CircleShape)
@@ -436,13 +459,18 @@ private fun BoxScope.TwoFingerOverlay(state: KeyboardState) {
                 .graphicsLayer {
                     alpha = reach
                     // The icon travelled OVERLAY_TRAVEL the pull's way and stayed there, so a finished pull left it that far off the keyboard's centre; it now starts that far behind and arrives at the centre.
-                    translationY = (pull - sign(pull)) * OVERLAY_TRAVEL.dp.toPx()
+                    val travel = (pull - sign(pull)) * OVERLAY_TRAVEL.dp.toPx()
+                    if (state.isTwoFingerAcross) translationX = travel else translationY = travel
                     val scale = 0.75f + 0.25f * reach + 0.18f * pop.value
                     scaleX = scale
                     scaleY = scale
                 },
         ) {
-            if (pull > 0f) drawCopyMark() else drawPasteMark()
+            when {
+                state.isTwoFingerAcross -> drawTurnMark(isRedo = pull > 0f)
+                pull > 0f -> drawCopyMark()
+                else -> drawPasteMark()
+            }
         }
     }
 }
@@ -459,33 +487,38 @@ private suspend fun PointerInputScope.detectTwoFingerPull(state: KeyboardState, 
     var settle: Job? = null
     awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val origins = HashMap<PointerId, Float>()
+        val origins = HashMap<PointerId, Offset>()
         var isDone = false
         // Two fingers landing at once also happens in fast typing, so the gesture claimed both keys and their presses were lost; it now engages only once both fingers travel the same way past TWO_FINGER_ARM.
         do {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val pressed = event.changes.filter { it.pressed }
             // The keyboard moves under the fingers, so positions read in its own coordinates fell behind by however far it had already moved; travel is measured with that shift added back.
-            pressed.forEach { origins.getOrPut(it.id) { it.position.y + state.panelShift } }
+            pressed.forEach { origins.getOrPut(it.id) { it.position + Offset(0f, state.panelShift) } }
             if (pressed.size >= 2 && !state.isClosing) {
-                val travels = pressed.map { it.position.y + state.panelShift - origins.getValue(it.id) }
-                val isTogether = travels.all { it >= arm } || travels.all { it <= -arm }
-                if (!state.isTwoFingers && isTogether) {
+                val moves = pressed.map { it.position + Offset(0f, state.panelShift) - origins.getValue(it.id) }
+                fun areTogether(travels: List<Float>) = travels.all { it >= arm } || travels.all { it <= -arm }
+                val isAcross = areTogether(moves.map { it.x }) && moves.all { abs(it.x) > abs(it.y) }
+                if (!state.isTwoFingers && (isAcross || areTogether(moves.map { it.y }))) {
                     state.isTwoFingers = true
+                    state.isTwoFingerAcross = isAcross
                     settle?.cancel()
                     state.panelHome?.cancel()
                     state.isTwoFingerDone = false
                 }
                 if (state.isTwoFingers) {
-                    val travel = travels.average().toFloat()
+                    val travel = moves.map { if (state.isTwoFingerAcross) it.x else it.y }.average().toFloat()
                     state.twoFingerPull = (travel / threshold).coerceIn(-1f, 1f)
                     val past = (abs(travel) - arm).coerceAtLeast(0f)
-                    shiftPanel(state, actions, sign(travel) * give * past / (past + give))
+                    if (!state.isTwoFingerAcross) shiftPanel(state, actions, sign(travel) * give * past / (past + give))
                     if (!isDone && abs(travel) >= threshold) {
                         isDone = true
                         state.isTwoFingerDone = true
                         state.playFeel(FeelFor.TwoFingers)
-                        actions.onTwoFingerSwipe(travel > 0)
+                        actions.onTwoFingerSwipe(
+                            if (state.isTwoFingerAcross) { if (travel > 0) TwoFingerSwipe.Redo else TwoFingerSwipe.Undo }
+                            else if (travel > 0) TwoFingerSwipe.Copy else TwoFingerSwipe.Paste,
+                        )
                     }
                     event.changes.forEach { it.consume() }
                 }
@@ -551,8 +584,8 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pul
     val from = state.clipboardReach
     val tall = state.restTall.dp.toPx()
     val startHeight = size.height
-    state.pullFrom = from
-    state.isPullingClipboard = true
+    var origin = down.position.y
+    var isPulling = false
     var wasLeaving = false
     try {
         while (true) {
@@ -560,7 +593,17 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pul
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
             if (!change.pressed) break
             /* The finger was read against the panel's own top, which rises as the panel grows, so each frame's growth read as more pull and the height jumped up and down under a still finger; the growth since the press is taken back out. */
-            val moved = change.position.y - down.position.y - (size.height - startHeight)
+            val moved = change.position.y - origin - (size.height - startHeight)
+            /* The pull took the touch from its first event, so the button in the band never got its tap and the clipboard could not be closed with it; the pull begins once the finger has moved past the touch slop. */
+            if (!isPulling) {
+                if (abs(moved) < viewConfiguration.touchSlop) continue
+                isPulling = true
+                origin = change.position.y
+                state.pullFrom = from
+                state.isPullingClipboard = true
+                event.changes.forEach { it.consume() }
+                continue
+            }
             state.clipboardReach = (from - moved / tall).coerceIn(1f, CLIPBOARD_REACH_MOST)
             val isLeaving = state.clipboardReach < CLIPBOARD_LEAVE
             if (isLeaving != wasLeaving) {
@@ -571,7 +614,8 @@ private suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.pul
         }
     } finally {
         state.isPullingClipboard = false
-        if (state.clipboardReach < CLIPBOARD_LEAVE) state.isClipboardOpen = false
+        if (!isPulling) Unit
+        else if (state.clipboardReach < CLIPBOARD_LEAVE) state.isClipboardOpen = false
         else state.clipboardReach = state.clipboardReach.coerceAtLeast(CLIPBOARD_REACH)
     }
 }
@@ -867,6 +911,21 @@ private fun EnterMark(ink: Color) {
         }
         drawPath(path, ink, style = stroke)
     }
+}
+
+private fun DrawScope.drawTurnMark(isRedo: Boolean) {
+    val stroke = Stroke(size.width * 0.07f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+    fun x(share: Float) = size.width * if (isRedo) 1f - share else share
+    val turn = Path().apply {
+        moveTo(x(0.18f), size.height * 0.36f)
+        lineTo(x(0.6f), size.height * 0.36f)
+        cubicTo(x(0.9f), size.height * 0.36f, x(0.9f), size.height * 0.8f, x(0.6f), size.height * 0.8f)
+        lineTo(x(0.36f), size.height * 0.8f)
+        moveTo(x(0.36f), size.height * 0.17f)
+        lineTo(x(0.17f), size.height * 0.36f)
+        lineTo(x(0.36f), size.height * 0.55f)
+    }
+    drawPath(turn, Palette.textBright, style = stroke)
 }
 
 private fun DrawScope.drawCopyMark() {

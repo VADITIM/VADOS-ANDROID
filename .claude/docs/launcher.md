@@ -59,6 +59,8 @@ app → VADOS Home); nothing in the app asks for the role.
 | Icon | tap (home, dock, drawer, folder, search) | opens the app with the system clip reveal: its own content shows through a 9:16 window centred on the icon, whose edges reach the screen's edges together, so the far ones run faster (`Apps.launch`, `BURST_ASPECT`); the system can only reveal an app's content rectangularly, so the burst has no rounded corners |
 | Icon or widget | hold | lifts it; carried, it drops on the cell under it, swaps with a lone icon, or takes the nearest free cell |
 | Lifted tile | held at a side edge for 520 ms | turns the page; past the last page a new one is made |
+| Lifted app | tap another app with a second finger | gathers it into the held stack (`HomeState.gatherAt`); tapping it again puts it back. All drop together: into the folder or app under the finger, on the Now pill to be removed, else from the target cell outwards (`dropTogether`). Works on home, the corners and the drawer |
+| Lifted tile | swipe sideways 40 dp with a second finger | turns the page, home's or the drawer's (`turnPage`, `secondFinger` in `Lift.kt`) |
 | Lifted tile | dropped on the Now pill | removed (a widget's id is deleted); lifting turns the pill over to a red "Remove" face with an X (`showRemove`, the tab swap), which deepens and swells while the icon is over it (`REMOVE_REACH` 24 dp around the pill) |
 | Lifted tile | released without moving | the tile menu: App info, Uninstall, Remove (Add to home from the drawer; Delete and Find from search; Resize and Widget settings first on a widget) |
 | Empty home | hold | the edit bar: Widgets, Wallpaper, Launcher, each a glass capsule with its icon, popping up on a 40 ms stagger |
@@ -138,7 +140,7 @@ on or off home only moves it between stands:
   arrives with the pause about 170 ms into the swipe: the pill leaves at once (`leaveHome`) instead of waiting out
   `HOME_GRACE`, and home recedes (`HomeState.recede`, 260 ms): its pages shrink by `RECEDE_SHRINK` (8%) and the
   wallpaper zooms out as the search pull zooms it. Resuming springs both back. The system gesture itself gives a
-  third-party home no progress, so the recede is timed, not finger-driven. Coming back plays the app-exit entry whenever home was left this way (`HomeState.isAway`, 0.29.3); until then it was read off the recede having moved, and an app left before home drew a frame of it came back with none.
+  third-party home no progress, so the recede is timed, not finger-driven. Coming back plays the app-exit entry whenever home was left this way (`HomeState.isAway`, 0.29.3); until then it was read off the recede having moved, and an app left before home drew a frame of it came back with none. Since 0.54.0 a last entry still running no longer blocks the next, home fully covered while unlocked counts as left even without the leave hint (`HomeActivity.onStop`), and a launcher process made afresh plays the entry itself.
 - **The lock screen over home** (`isHomeBehindCover`): unlocking expects home back and moves the pill from
   the lock stand to home; if home has not resumed after `HOME_WAIT` (1.5 s), it leaves for Main. The unlock
   pull that drew the pill back is taken over (`snapBack`) and springs from where the pull left it on the lock to home's rest with a bounce (`isSnappingBack` holds the rest box still so only the spring moves it), its face returning with it; its start is measured against home's live rest every frame, since the launcher reports where its pill rests a frame or two after the unlock

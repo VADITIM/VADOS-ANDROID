@@ -134,7 +134,7 @@ class MainBubble {
 
     fun homingRows(isLockList: Boolean): List<String> {
         val menu = menuFrame()
-        return groups.mapNotNull { group -> (rowRests[group.id] ?: rowBounds[group.id])?.let { group.id to it } }
+        return groups.filter { it.id !in leavingRows }.mapNotNull { group -> (rowRests[group.id] ?: rowBounds[group.id])?.let { group.id to it } }
             .filter { (id, it) -> it.height > HOMING_FLOOR && if (isLockList) id !in hiddenRows && it.bottom > maxOf(lockBandTop(), 0f) && it.top < minOf(lockBandBottom(), Island.screenHeight) else it.top < menu.top + menu.height }
             .sortedBy { it.second.top }.take(HOMING_LIMIT).map { it.first }
     }
@@ -181,6 +181,13 @@ class MainBubble {
     var arrivalRound by mutableIntStateOf(0)
     var shot: String? = null
     val hiddenRows = HashSet<String>()
+    /* A card swiped away stayed in the list until its flight had ended, so a menu closed in that moment flew it home into Main as if it still stood; it counts as gone from the moment it is let go. */
+    var leavingRows by mutableStateOf(emptySet<String>())
+        private set
+    var clearRound by mutableIntStateOf(0)
+        private set
+    var clearOrder: Map<String, Int> = emptyMap()
+        private set
     var shotRound by mutableIntStateOf(0)
         private set
     var isAtEnd = true
@@ -1073,6 +1080,7 @@ class MainBubble {
         val byId = LinkedHashMap<String, MutableList<Notice>>()
         entries.forEach { entry -> byId.getOrPut(entry.owner + "  " + entry.title) { mutableListOf() }.add(entry) }
         groups = clustered(byId.map { (id, list) -> NoticeGroup(id, list.first(), list) })
+        leavingRows = emptySet()
         notificationsOverscroll = 0f
         expandedGroup = null
         unfoldedApps = emptySet()
@@ -1179,9 +1187,19 @@ class MainBubble {
         toClosed()
     }
 
-    fun dismissGroup(group: NoticeGroup) {
+    fun leaveGroup(group: NoticeGroup) {
+        leavingRows = leavingRows + group.id
         group.entries.forEach { Island.actions.dismissNotification(it.key) }
-        groups = groups - group
+    }
+
+    fun dismissGroup(group: NoticeGroup) {
+        leaveGroup(group)
+        removeGroups(setOf(group.id))
+    }
+
+    fun removeGroups(ids: Set<String>) {
+        groups = groups.filter { it.id !in ids }
+        leavingRows = leavingRows - ids
         if (groups.isEmpty()) {
             Island.scope.launch {
                 delay(220)
@@ -1194,13 +1212,23 @@ class MainBubble {
 
     fun clearAll() {
         if (size != Size.Notifications) return
-        groups.flatMap { it.entries }.forEach { Island.actions.dismissNotification(it.key) }
+        val cleared = groups.filter { it.id !in leavingRows }
+        if (cleared.isEmpty()) return
+        val visible = cleared.mapNotNull { group -> rowBounds[group.id]?.let { group.id to it } }
+            .filter { (_, bounds) -> bounds.height > 0f && bounds.bottom > 0f && bounds.top < Island.screenHeight }
+            .sortedByDescending { it.second.top }
+        /* The list was emptied the moment the button was tapped, so the cards were gone before they could move; they fly out one after the other from the button's end, and the list is emptied behind them. */
+        clearOrder = visible.mapIndexed { index, (id, _) -> id to index }.toMap()
+        cleared.forEach(::leaveGroup)
+        clearRound++
         Haptics.play(Haptic.Dismiss)
-        val count = min(groups.size, 8)
-        groups = emptyList()
+        val ids = cleared.map { it.id }.toSet()
         Island.scope.launch {
-            delay(count * CLEAR_STAGGER + CLEAR_FLIGHT)
-            if (size == Size.Notifications) toClosed()
+            delay(visible.size * CLEAR_STAGGER + CLEAR_FLIGHT)
+            if (size != Size.Notifications) return@launch
+            groups = groups.filter { it.id !in ids }
+            leavingRows = leavingRows - ids
+            if (groups.isEmpty()) toClosed() else fitNotifications()
         }
     }
 

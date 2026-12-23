@@ -67,6 +67,11 @@ class HomeActivity : ComponentActivity() {
                     it.onSetWallpaper = ::setWallpaper
                     state = it
                     it.healWidgets()
+                    /* Home's state is made after its first resume, so a launcher the system had let go of behind an app came back with nothing to play its return; a freshly made one plays it itself. */
+                    if (!isLocked()) window.decorView.post {
+                        it.markAway()
+                        it.returnFromApp()
+                    }
                     unplacedWidget.takeIf { id -> id != NO_WIDGET }?.let { id -> window.decorView.post { place(id) } }
                 }
             }
@@ -138,6 +143,8 @@ class HomeActivity : ComponentActivity() {
         startActivity(Intent(this, HomeActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    private fun isLocked() = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked || !getSystemService(android.os.PowerManager::class.java).isInteractive
+
     override fun onPause() {
         super.onPause()
         settleArrival()
@@ -149,6 +156,8 @@ class HomeActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         widgets.host.stopListening()
+        /* Only the system's hint that the user is leaving marked home as left, and an app opened from a notification, the Dashboard or another app sends none, so coming back from it played nothing; home fully covered while the phone is lit and unlocked was left too. */
+        if (!isLocked()) state?.markAway()
         state?.rest()
     }
 

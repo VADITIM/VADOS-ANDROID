@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -319,23 +321,31 @@ private fun StatusDemo(model: SettingsModel) {
     Row(
         Modifier.clip(Shapes.capsule).background(Color.Black).border(1.dp, Ink.border, Shapes.capsule).height(maxOf(height, 24f).dp).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        // Mirrors PAIRED_GLYPH_MARGIN and PAIRED_BAR_WIDTH in bubble/Bubbles.kt.
+        fun gap(key: String) = model.value(key) / 10f
         listOf(
+            "iconSizeBluetooth" to com.v.island.bubble.Glyphs.bluetooth,
             "iconSizeUsb" to com.v.island.bubble.Glyphs.usb,
             "iconSizeHotspot" to com.v.island.bubble.Glyphs.hotspot,
-            "iconSizeBluetooth" to com.v.island.bubble.Glyphs.bluetooth,
             "iconSizeZen" to com.v.island.bubble.Glyphs.zen,
             "iconSizeWifi" to com.v.island.bubble.Glyphs.wifi,
             "iconSizeEthernet" to com.v.island.bubble.Glyphs.ethernet,
             "iconSizeMobile" to com.v.island.bubble.Glyphs.mobile,
-        ).forEach { (key, glyph) -> com.v.island.bubble.GlyphIcon(glyph, ink, Modifier.size(glyphSize(key).dp)) }
+        ).forEach { (key, glyph) ->
+            val glyphWide = glyphSize(key)
+            val room = if (key == "iconSizeBluetooth") (gap("iconGapPaired") + 1.8f - glyphWide * 0.25f).coerceAtLeast(0f) else 0f
+            Box(Modifier.padding(start = room.dp, end = gap(key.replace("Size", "Gap")).dp).size(glyphWide.dp)) {
+                com.v.island.bubble.GlyphIcon(glyph, ink, Modifier.fillMaxSize())
+                if (key == "iconSizeBluetooth") Box(Modifier.offset(x = (glyphWide * 0.25f - gap("iconGapPaired") - 1.8f).dp).width(1.8.dp).fillMaxHeight().background(Ink.granted, Shapes.capsule))
+            }
+        }
         // Mirrors GENERATION_INK in bubble/Bubbles.kt: the type's letters stand as tall as the bars.
         val generationInk = glyphSize("iconSizeGeneration") * 16f / 24f
-        BasicText("5G", style = TextStyle(fontFamily = Faces.stack(model.value("fontStatus")), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = (generationInk / CAP_SHARE).sp, color = ink), modifier = Modifier.padding(start = 3.dp))
+        BasicText("5G", style = TextStyle(fontFamily = Faces.stack(model.value("fontStatus")), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, fontSize = (generationInk / CAP_SHARE).sp, color = ink), modifier = Modifier.padding(end = gap("iconGapGeneration").dp))
         val battery = (height - 8f) * bare * model.value("iconSizeBattery") / 100f
         val fill = if (model.value("statusBatteryWhite") == 1) Ink.textBright else Ink.granted
-        Box(Modifier.padding(start = 3.dp).size((battery * 1.15f).dp, (battery * 0.62f).dp).border(1.dp, Ink.textBright.copy(alpha = 0.8f), RoundedCornerShape(30)).padding(2.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.size((battery * 1.15f).dp, (battery * 0.62f).dp).border(1.dp, Ink.textBright.copy(alpha = 0.8f), RoundedCornerShape(30)).padding(2.dp), contentAlignment = Alignment.CenterStart) {
             Box(Modifier.fillMaxWidth(DEMO_CHARGE).height((battery * 0.62f - 4f).coerceAtLeast(1f).dp).clip(RoundedCornerShape(30)).background(fill))
             if (model.value("statusBatteryPercent") != 0) BasicText(
                 "${(DEMO_CHARGE * 100).toInt()}",

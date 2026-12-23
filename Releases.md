@@ -2,6 +2,13 @@
 
 What changed in each feature version. Planned work is in `.claude/docs/roadmap.md`. Patch versions (x.x.1, x.x.2 …) are fixes and small adjustments; they are folded into the feature version they belong to. `RELEASE_NOTES.md` holds only the text of the latest release.
 
+## 0.54: Icon gaps, multi-finger launcher, keyboard undo (0.54.0)
+
+- Status pill: Settings has an Icon gaps card with the gap right of each icon and between Bluetooth and its battery bar. An icon arriving or leaving no longer pushes the others aside. Only devices paired with the phone show as connected.
+- Launcher: while holding an app, tap others with a second finger to pick them up too, or swipe with it to turn the page. Uninstall works. Coming home from an app plays its animation in cases where it was skipped.
+- Keyboard: swipe two fingers left to undo, right to redo. Autocorrect keeps quotes around a word. The clipboard button also closes the clipboard, and keys and clipboard cross over.
+- Notification center: a card swiped away no longer flies home when the menu closes right after. Clear all sends the cards out one by one. Grouped cards are sharp while pulled open, and the group name has a soft shade behind it.
+
 ## 0.53: Typed follow-up alerts, centred Bluetooth charge (0.53.0)
 
 - A further message from the same sender grows the Alert down by up to three rows, ellipsis-cut, then types in row by row; messages arriving mid-typing queue and follow on their own timeline.
